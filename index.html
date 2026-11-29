@@ -1,0 +1,1984 @@
+<!DOCTYPE html>
+<html lang="vi" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Timemark Crop & Paste — Cắt & Dán Khung Giờ</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            navy: {
+              950: '#060b14',
+              900: '#0b1322',
+              850: '#101b30',
+              800: '#16243f',
+              700: '#21355b',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #060b14;
+      color: #f1f5f9;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      overscroll-behavior-y: none;
+    }
+    /* Thanh cuộn tinh tế cho mobile & desktop */
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0b1322;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1e3256;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #2c497a;
+    }
+    /* Nền caro kiểm tra độ trong suốt / vùng làm việc */
+    .checker-bg {
+      background-color: #09101d;
+      background-image:
+        linear-gradient(45deg, #111c30 25%, transparent 25%),
+        linear-gradient(-45deg, #111c30 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #111c30 75%),
+        linear-gradient(-45deg, transparent 75%, #111c30 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    }
+    /* Custom range slider gọn đẹp */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 6px;
+      border-radius: 999px;
+      background: #1a2c4d;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #10b981;
+      border: 2px solid #ecfdf5;
+      margin-top: -6px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+    }
+    .canvas-touch {
+      touch-action: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-navy-950 text-slate-100 select-none">
+
+  <!-- Toast thông báo nổi (không dùng alert/confirm) -->
+  <div id="toastContainer" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 w-[92%] max-w-md pointer-events-none"></div>
+
+  <!-- Modal xác nhận đặt lại kho (thay thế confirm()) -->
+  <div id="resetModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-xs p-4">
+    <div class="bg-navy-900 border border-navy-700 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4">
+      <div class="flex items-start gap-3">
+        <div class="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+          </svg>
+        </div>
+        <div>
+          <h3 class="text-base font-bold text-white">Xóa toàn bộ kho khung giờ?</h3>
+          <p class="text-xs text-slate-400 mt-1 leading-relaxed">
+            Hành động này sẽ xóa các khung giờ xanh đã lưu trên trình duyệt. Bạn có thể nạp lại ảnh mẫu bất kỳ lúc nào.
+          </p>
+        </div>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button id="btnCancelReset" type="button" class="px-4 py-2 rounded-xl bg-navy-800 hover:bg-navy-700 text-slate-200 text-xs font-semibold transition">
+          Hủy bỏ
+        </button>
+        <button id="btnConfirmReset" type="button" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">
+          Xóa tất cả
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- THANH ĐIỀU HƯỚNG TRÊN CÙNG (TOP NAVIGATION TABS) -->
+  <header class="sticky top-0 z-30 bg-navy-900/95 backdrop-blur border-b border-navy-800">
+    <div class="max-w-6xl mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
+      <!-- Logo & Tên Tool -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <rect x="3" y="5" width="18" height="14" rx="3" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h4m-2-2v4m5-1l1.5 1.5L21 10.5" />
+          </svg>
+        </div>
+        <div class="truncate">
+          <h1 class="text-sm sm:text-base font-bold text-white leading-tight truncate">Timemark Cut &amp; Paste</h1>
+          <p class="text-[10px] text-slate-400 hidden sm:block">Cắt khung giờ xanh thật &amp; dán khớp ảnh gốc</p>
+        </div>
+      </div>
+
+      <!-- 2 Tab chính: Kho Khung Giờ & Sửa Ảnh -->
+      <nav class="flex items-center bg-navy-950 p-1 rounded-xl border border-navy-800 shrink-0">
+        <button
+          id="tabBtnLibrary"
+          type="button"
+          class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition bg-emerald-500 text-slate-950 shadow-sm"
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14.121 14.121L19 19m-7-7l7-7m-7 7l-2.879 2.879M12 12L9.121 9.121m0 5.758a3 3 0 10-4.243 4.243 3 3 0 004.243-4.243zm0-5.758a3 3 0 10-4.243-4.243 3 3 0 004.243 4.243z" />
+          </svg>
+          <span>1. Kho Khung Giờ</span>
+          <span id="badgePresetCount" class="px-1.5 py-0.2 rounded-full text-[10px] font-extrabold bg-slate-950/25 text-slate-950">0</span>
+        </button>
+
+        <button
+          id="tabBtnEdit"
+          type="button"
+          class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition text-slate-300 hover:text-white"
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+          </svg>
+          <span>2. Sửa Ảnh</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- NỘI DUNG CHÍNH -->
+  <main class="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-5 py-4 space-y-4">
+
+    <!-- ===================================================================== -->
+    <!-- TAB 1: KHO KHUNG GIỜ (CẮT & LƯU KHUNG XANH TỪ ẢNH MẪU)            -->
+    <!-- ===================================================================== -->
+    <section id="viewLibrary" class="space-y-4">
+
+      <!-- Thanh công cụ tải ảnh mẫu & Sao lưu -->
+      <div class="bg-navy-900 border border-navy-800 rounded-2xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="space-y-0.5">
+          <h2 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            Tải ảnh mẫu để cắt khung giờ xanh
+          </h2>
+          <p class="text-xs text-slate-400">
+            Hỗ trợ chọn 1 hoặc nhiều ảnh cùng lúc (VD: 14:22, 14:23, 14:30, 15:53, 16:06, 16:07, 16:12, 16:18, 16:22, 16:28...).
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <label class="flex-1 sm:flex-initial cursor-pointer inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-bold text-xs shadow-lg shadow-emerald-500/20 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+            </svg>
+            <span>Chọn ảnh mẫu</span>
+            <input id="inputSampleImages" type="file" accept="image/*" multiple class="hidden" />
+          </label>
+
+          <button id="btnExportPresets" type="button" class="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-navy-850 hover:bg-navy-800 border border-navy-700 text-slate-200 text-xs font-semibold transition" title="Xuất file JSON sao lưu kho khung giờ">
+            <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            <span>Xuất JSON</span>
+          </button>
+
+          <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-navy-850 hover:bg-navy-800 border border-navy-700 text-slate-200 text-xs font-semibold transition" title="Khôi phục từ file JSON">
+            <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+            </svg>
+            <span>Nhập JSON</span>
+            <input id="inputImportJson" type="file" accept="application/json" class="hidden" />
+          </label>
+
+          <button id="btnOpenResetModal" type="button" class="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-rose-950/50 hover:bg-rose-900/60 border border-rose-800/50 text-rose-300 text-xs font-semibold transition" title="Xóa toàn bộ kho khung giờ">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+            </svg>
+            <span>Xóa hết</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Bàn cắt khung xanh trực tiếp từ ảnh mẫu đang chọn -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <!-- Cột trái: Canvas cắt khung xanh trên ảnh mẫu -->
+        <div class="lg:col-span-7 bg-navy-900 border border-navy-800 rounded-2xl p-3.5 sm:p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <span class="text-xs font-bold text-white">Vùng cắt khung xanh (Ảnh mẫu)</span>
+              <span id="sampleMetaLabel" class="text-[11px] text-slate-400 ml-2">Chưa chọn ảnh mẫu</span>
+            </div>
+            <button id="btnAutoDetectSample" type="button" class="px-2.5 py-1 rounded-lg bg-navy-800 hover:bg-navy-700 border border-navy-600 text-emerald-400 text-[11px] font-semibold transition">
+              Tự dò khung xanh
+            </button>
+          </div>
+
+          <div class="relative w-full h-[340px] sm:h-[420px] rounded-xl overflow-hidden checker-bg border border-navy-800 flex items-center justify-center">
+            <canvas id="cropCanvas" class="canvas-touch max-w-full max-h-full"></canvas>
+            <div id="cropEmptyOverlay" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center pointer-events-none">
+              <div class="w-12 h-12 rounded-2xl bg-navy-850/90 border border-navy-700 flex items-center justify-center text-emerald-400 mb-2.5">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                </svg>
+              </div>
+              <p class="text-xs sm:text-sm font-semibold text-slate-200">Bấm "Chọn ảnh mẫu" để tải ảnh Timemark</p>
+              <p class="text-[11px] text-slate-400 mt-1">Kéo khung xanh trên ảnh hoặc kéo góc dưới-phải để chỉnh vùng cắt</p>
+            </div>
+          </div>
+
+          <!-- Tinh chỉnh tọa độ & kích thước vùng cắt + tùy chọn dấu tích -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 text-xs">
+            <div class="bg-navy-950/80 border border-navy-800 rounded-xl p-2">
+              <div class="flex justify-between text-[10px] text-slate-400 mb-1">
+                <span>Vị trí X</span>
+                <span id="cropValX" class="font-mono text-slate-200">0</span>
+              </div>
+              <input id="cropRangeX" type="range" min="0" max="1000" value="0" class="w-full" />
+            </div>
+            <div class="bg-navy-950/80 border border-navy-800 rounded-xl p-2">
+              <div class="flex justify-between text-[10px] text-slate-400 mb-1">
+                <span>Vị trí Y</span>
+                <span id="cropValY" class="font-mono text-slate-200">0</span>
+              </div>
+              <input id="cropRangeY" type="range" min="0" max="1500" value="0" class="w-full" />
+            </div>
+            <div class="bg-navy-950/80 border border-navy-800 rounded-xl p-2">
+              <div class="flex justify-between text-[10px] text-slate-400 mb-1">
+                <span>Chiều rộng</span>
+                <span id="cropValW" class="font-mono text-slate-200">190</span>
+              </div>
+              <input id="cropRangeW" type="range" min="30" max="800" value="190" class="w-full" />
+            </div>
+            <div class="bg-navy-950/80 border border-navy-800 rounded-xl p-2">
+              <div class="flex justify-between text-[10px] text-slate-400 mb-1">
+                <span>Chiều cao</span>
+                <span id="cropValH" class="font-mono text-slate-200">64</span>
+              </div>
+              <input id="cropRangeH" type="range" min="20" max="400" value="64" class="w-full" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Cột phải: Xem trước miếng cắt, gán nhãn HH:MM & Lưu vào Kho -->
+        <div class="lg:col-span-5 bg-navy-900 border border-navy-800 rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between space-y-4">
+          <div class="space-y-3.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-emerald-400">Xem trước miếng cắt &amp; Lưu</h3>
+              <span id="cropPixelDim" class="text-[11px] font-mono text-slate-400">0 × 0 px</span>
+            </div>
+
+            <!-- Khung xem trước miếng cắt thật -->
+            <div class="rounded-xl checker-bg border border-navy-700 p-4 flex flex-col items-center justify-center min-h-[118px] relative">
+              <canvas id="cropPreviewCanvas" class="max-w-full max-h-24 rounded-lg shadow-lg"></canvas>
+              <span id="cropPreviewPlaceholder" class="text-xs text-slate-500">Miếng khung xanh đã cắt sẽ hiện tại đây</span>
+            </div>
+
+            <!-- Tùy chọn bao gồm / loại bỏ vòng tròn dấu tích trắng -->
+            <div class="bg-navy-950/80 border border-navy-800 rounded-xl p-2.5 space-y-2">
+              <label class="block text-[11px] font-medium text-slate-300">Phần khung giữ lại khi cắt</label>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btnCropModeFull" type="button" class="px-2.5 py-2 rounded-lg text-xs font-bold border border-emerald-500 bg-emerald-500/15 text-emerald-300 transition">
+                  Cả khung + Dấu tích
+                </button>
+                <button id="btnCropModeTextOnly" type="button" class="px-2.5 py-2 rounded-lg text-xs font-bold border border-navy-700 bg-navy-900 text-slate-300 hover:border-slate-500 transition">
+                  Chỉ số giờ (Bỏ tích)
+                </button>
+              </div>
+              <div class="flex items-center justify-between pt-1">
+                <span class="text-[11px] text-slate-400">Bo tròn góc khung cắt</span>
+                <span id="cropRadiusVal" class="text-[11px] font-mono text-emerald-400">10px</span>
+              </div>
+              <input id="cropRangeRadius" type="range" min="0" max="30" value="10" class="w-full" />
+            </div>
+
+            <!-- Nhập nhãn giờ HH:MM (tự dò/gợi ý & sửa tay nhanh) -->
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <label for="inputPresetLabel" class="text-xs font-semibold text-slate-200">Nhãn giờ (HH:MM)</label>
+                <button id="btnGuessTime" type="button" class="text-[11px] text-sky-400 hover:text-sky-300 font-medium">
+                  Tự nhận diện số
+                </button>
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  id="inputPresetLabel"
+                  type="text"
+                  maxlength="8"
+                  placeholder="VD: 16:18"
+                  class="flex-1 bg-navy-950 border border-navy-700 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-base font-mono font-bold text-white outline-none tracking-wider"
+                />
+                <input
+                  id="pickerPresetTime"
+                  type="time"
+                  class="bg-navy-950 border border-navy-700 focus:border-emerald-500 rounded-xl px-2.5 py-2.5 text-xs font-mono text-slate-200 outline-none"
+                />
+              </div>
+              <!-- Gợi ý nhanh các mốc giờ phổ biến -->
+              <div class="flex flex-wrap gap-1 pt-1">
+                <span class="text-[10px] text-slate-500 mr-1 self-center">Gợi ý:</span>
+                <button type="button" data-quick-label="14:22" class="quick-label-btn px-2 py-0.5 rounded bg-navy-800 hover:bg-navy-700 text-[11px] font-mono text-slate-300">14:22</button>
+                <button type="button" data-quick-label="14:23" class="quick-label-btn px-2 py-0.5 rounded bg-navy-800 hover:bg-navy-700 text-[11px] font-mono text-slate-300">14:23</button>
+                <button type="button" data-quick-label="14:30" class="quick-label-btn px-2 py-0.5 rounded bg-navy-800 hover:bg-navy-700 text-[11px] font-mono text-slate-300">14:30</button>
+                <button type="button" data-quick-label="15:53" class="quick-label-btn px-2 py-0.5 rounded bg-navy-800 hover:bg-navy-700 text-[11px] font-mono text-slate-300">15:53</button>
+                <button type="button" data-quick-label="16:06" class="quick-label-btn px-2 py-0.5 rounded bg-navy-800 hover:bg-navy-700 text-[11px] font-mono text-slate-300">16:06</button>
+                <button type="button" data-quick-label="16:07" class="quick-label-btn px-2 py-0.5 rounded bg-navy-800 hover:bg-navy-700 text-[11px] font-mono text-slate-300">16:07</button>
+                <button type="button" data-quick-label="16:12" class="quick-label-btn px-2 py-0.5 rounded bg-navy-800 hover:bg-navy-700 text-[11px] font-mono text-slate-300">16:12</button>
+                <button type="button" data-quick-label="16:18" class="quick-label-btn px-2 py-0.5 rounded bg-navy-800 hover:bg-navy-700 text-[11px] font-mono text-slate-300">16:18</button>
+                <button type="button" data-quick-label="16:22" class="quick-label-btn px-2 py-0.5 rounded bg-navy-800 hover:bg-navy-700 text-[11px] font-mono text-slate-300">16:22</button>
+                <button type="button" data-quick-label="16:28" class="quick-label-btn px-2 py-0.5 rounded bg-navy-800 hover:bg-navy-700 text-[11px] font-mono text-slate-300">16:28</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 pt-2">
+            <button id="btnSaveCropPreset" type="button" class="flex-1 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+              <span>Lưu Khung Giờ Vào Kho</span>
+            </button>
+            <button id="btnGoEditTab" type="button" class="py-3 px-3.5 rounded-xl bg-navy-800 hover:bg-navy-700 border border-navy-600 text-emerald-300 font-bold text-xs flex items-center gap-1 transition" title="Chuyển sang Sửa Ảnh">
+              <span>Sửa Ảnh</span>
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Danh sách hàng đợi ảnh mẫu vừa tải (nếu tải nhiều ảnh) -->
+      <div id="batchQueueCard" class="hidden bg-navy-900 border border-navy-800 rounded-2xl p-3.5 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-sky-400">Ảnh mẫu vừa tải (<span id="batchQueueCount">0</span>) — Bấm để cắt hoặc lưu nhanh</span>
+          <button id="btnSaveAllBatchAuto" type="button" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs transition">
+            Tự cắt &amp; Lưu tất cả ảnh mẫu
+          </button>
+        </div>
+        <div id="batchQueueList" class="flex gap-2.5 overflow-x-auto pb-1"></div>
+      </div>
+
+      <!-- Thư viện các khung giờ xanh đã lưu trong Kho -->
+      <div class="bg-navy-900 border border-navy-800 rounded-2xl p-3.5 sm:p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold text-white">Kho khung giờ xanh đã lưu (<span id="libraryCountText">0</span>)</h3>
+            <p class="text-[11px] text-slate-400">Bấm vào bất kỳ khung giờ nào để dùng ngay bên tab "2. Sửa Ảnh" hoặc xóa từng mẫu.</p>
+          </div>
+        </div>
+
+        <div id="presetLibraryGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5"></div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 2: SỬA ẢNH (CHỌN KHUNG GIỜ ĐÃ CẮT & DÁN KHỚP LÊN ẢNH GỐC)     -->
+    <!-- ===================================================================== -->
+    <section id="viewEdit" class="hidden space-y-4">
+
+      <!-- Thanh chọn nhanh khung giờ đã lưu (luôn nổi bật để bấm chọn 1 chạm) -->
+      <div class="bg-navy-900 border border-navy-800 rounded-2xl p-3.5 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <h2 class="text-xs sm:text-sm font-bold text-white">Chọn khung giờ đã cắt để dán vào ảnh</h2>
+          </div>
+          <span id="selectedPresetBadge" class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+            Chưa chọn giờ
+          </span>
+        </div>
+
+        <div id="presetSelectorStrip" class="flex items-center gap-2 overflow-x-auto pb-1"></div>
+      </div>
+
+      <!-- Bố cục chính: Khung hiển thị ảnh gốc (trái/trên) & Bảng điều khiển (phải/dưới) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+        <!-- Cột Canvas chính -->
+        <div class="lg:col-span-8 bg-navy-900 border border-navy-800 rounded-2xl p-3 sm:p-4 space-y-3">
+          <!-- Toolbar trên Canvas -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5">
+              <label class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                </svg>
+                <span>Tải ảnh cần sửa</span>
+                <input id="inputTargetImage" type="file" accept="image/*" class="hidden" />
+              </label>
+
+              <button id="btnDetectTargetBox" type="button" class="px-2.5 py-1.5 rounded-xl bg-navy-800 hover:bg-navy-700 border border-navy-700 text-slate-200 text-xs font-semibold transition" title="Tự động dò vị trí khung xanh trên ảnh">
+                Tự dò khung
+              </button>
+            </div>
+
+            <div class="flex items-center gap-1.5">
+              <!-- Nút giữ để so sánh Trước / Sau -->
+              <button
+                id="btnCompareHold"
+                type="button"
+                class="px-2.5 py-1.5 rounded-xl bg-navy-800 active:bg-amber-500 active:text-slate-950 border border-navy-700 text-amber-300 text-xs font-semibold transition"
+                title="Nhấn giữ để xem ảnh gốc trước khi dán"
+              >
+                Giữ xem gốc
+              </button>
+
+              <!-- Thu phóng -->
+              <div class="flex items-center bg-navy-950 border border-navy-800 rounded-xl p-0.5 text-xs">
+                <button id="btnZoomOut" type="button" class="px-2 py-1 text-slate-300 hover:text-white font-bold">−</button>
+                <span id="zoomLabel" class="px-1.5 font-mono text-[11px] text-slate-300">Vừa</span>
+                <button id="btnZoomIn" type="button" class="px-2 py-1 text-slate-300 hover:text-white font-bold">+</button>
+                <button id="btnZoomFit" type="button" class="px-2 py-1 text-emerald-400 hover:text-emerald-300 text-[10px] font-bold">Fit</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Vùng Canvas + Kính lúp 4X -->
+          <div class="relative w-full h-[380px] sm:h-[470px] rounded-xl overflow-hidden checker-bg border border-navy-800 flex items-center justify-center">
+            <canvas id="targetCanvas" class="canvas-touch max-w-full max-h-full"></canvas>
+
+            <!-- Kính lúp soi pixel 4x -->
+            <div id="loupeBox" class="hidden absolute top-3 right-3 w-24 h-24 rounded-2xl overflow-hidden border-2 border-emerald-400 shadow-2xl bg-navy-950 pointer-events-none">
+              <canvas id="loupeCanvas" width="96" height="96" class="w-full h-full"></canvas>
+              <div class="absolute inset-0 flex items-center justify-center">
+                <div class="w-3 h-3 border border-rose-400/90 rounded-xs"></div>
+              </div>
+            </div>
+
+            <div id="targetEmptyOverlay" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center pointer-events-none">
+              <div class="w-12 h-12 rounded-2xl bg-navy-850/90 border border-navy-700 flex items-center justify-center text-sky-400 mb-2.5">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
+              </div>
+              <p class="text-xs sm:text-sm font-semibold text-slate-200">Tải ảnh cần chỉnh sửa lên để dán khung giờ</p>
+              <p class="text-[11px] text-slate-400 mt-1">Giữ nguyên 100% độ phân giải gốc của ảnh tải lên</p>
+            </div>
+          </div>
+
+          <!-- Hàng nút dịch chuyển từng 1px (Nudge Arrows) cho mobile & desktop -->
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-navy-950/80 border border-navy-800 rounded-xl px-3 py-2">
+            <span id="targetInfoText" class="text-[11px] text-slate-400 font-mono">Chưa có ảnh • Kéo khung để căn khớp</span>
+
+            <div class="flex items-center gap-1">
+              <span class="text-[10px] text-slate-500 mr-1 hidden sm:inline">Dịch 1px:</span>
+              <button id="nudgeLeft" type="button" class="w-8 h-8 rounded-lg bg-navy-850 hover:bg-navy-700 border border-navy-700 text-xs font-bold text-slate-200">←</button>
+              <button id="nudgeUp" type="button" class="w-8 h-8 rounded-lg bg-navy-850 hover:bg-navy-700 border border-navy-700 text-xs font-bold text-slate-200">↑</button>
+              <button id="nudgeDown" type="button" class="w-8 h-8 rounded-lg bg-navy-850 hover:bg-navy-700 border border-navy-700 text-xs font-bold text-slate-200">↓</button>
+              <button id="nudgeRight" type="button" class="w-8 h-8 rounded-lg bg-navy-850 hover:bg-navy-700 border border-navy-700 text-xs font-bold text-slate-200">→</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cột Điều khiển căn khớp & Xuất ảnh -->
+        <div class="lg:col-span-4 bg-navy-900 border border-navy-800 rounded-2xl p-3.5 sm:p-4 space-y-4">
+          <div class="space-y-3">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-emerald-400">Căn khớp &amp; Hòa trộn</h3>
+
+            <!-- Nút khớp tỷ lệ chuẩn khung cắt -->
+            <button id="btnMatchAspectRatio" type="button" class="w-full py-2 px-3 rounded-xl bg-navy-850 hover:bg-navy-800 border border-navy-700 text-xs font-semibold text-sky-300 flex items-center justify-center gap-1.5 transition">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+              </svg>
+              <span>Khớp đúng tỷ lệ khung cắt</span>
+            </button>
+
+            <!-- Tọa độ & Kích thước khung dán -->
+            <div class="grid grid-cols-2 gap-2.5 text-xs">
+              <div class="bg-navy-950/70 border border-navy-800 rounded-xl p-2">
+                <div class="flex justify-between text-[10px] text-slate-400 mb-1">
+                  <span>X</span>
+                  <span id="pasteValX" class="font-mono text-slate-200">0</span>
+                </div>
+                <input id="pasteRangeX" type="range" min="0" max="1000" value="0" class="w-full" />
+              </div>
+              <div class="bg-navy-950/70 border border-navy-800 rounded-xl p-2">
+                <div class="flex justify-between text-[10px] text-slate-400 mb-1">
+                  <span>Y</span>
+                  <span id="pasteValY" class="font-mono text-slate-200">0</span>
+                </div>
+                <input id="pasteRangeY" type="range" min="0" max="1500" value="0" class="w-full" />
+              </div>
+              <div class="bg-navy-950/70 border border-navy-800 rounded-xl p-2">
+                <div class="flex justify-between text-[10px] text-slate-400 mb-1">
+                  <span>Rộng (W)</span>
+                  <span id="pasteValW" class="font-mono text-slate-200">190</span>
+                </div>
+                <input id="pasteRangeW" type="range" min="25" max="900" value="190" class="w-full" />
+              </div>
+              <div class="bg-navy-950/70 border border-navy-800 rounded-xl p-2">
+                <div class="flex justify-between text-[10px] text-slate-400 mb-1">
+                  <span>Cao (H)</span>
+                  <span id="pasteValH" class="font-mono text-slate-200">64</span>
+                </div>
+                <input id="pasteRangeH" type="range" min="18" max="450" value="64" class="w-full" />
+              </div>
+            </div>
+
+            <!-- Làm mềm viền & Độ mờ hòa trộn -->
+            <div class="space-y-2.5 bg-navy-950/70 border border-navy-800 rounded-xl p-2.5 text-xs">
+              <div>
+                <div class="flex justify-between text-[11px] text-slate-400 mb-1">
+                  <span>Làm mềm viền (Feather)</span>
+                  <span id="pasteValFeather" class="font-mono text-slate-200">1.0px</span>
+                </div>
+                <input id="pasteRangeFeather" type="range" min="0" max="5" step="0.2" value="1.0" class="w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between text-[11px] text-slate-400 mb-1">
+                  <span>Độ đậm hòa trộn (Opacity)</span>
+                  <span id="pasteValOpacity" class="font-mono text-slate-200">100%</span>
+                </div>
+                <input id="pasteRangeOpacity" type="range" min="30" max="100" step="1" value="100" class="w-full" />
+              </div>
+              <label class="flex items-center justify-between pt-1 cursor-pointer">
+                <span class="text-[11px] text-slate-300">Hiện kính lúp 4X khi kéo</span>
+                <input id="chkShowLoupe" type="checkbox" checked class="rounded accent-emerald-500 w-4 h-4" />
+              </label>
+            </div>
+          </div>
+
+          <!-- Xuất ảnh giữ nguyên chất lượng gốc -->
+          <div class="pt-2 border-t border-navy-800 space-y-2.5">
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-1">Định dạng xuất</label>
+                <select id="selectExportFormat" class="w-full bg-navy-950 border border-navy-700 rounded-xl px-2.5 py-2 text-xs font-semibold text-white outline-none">
+                  <option value="image/jpeg" selected>JPG (Chuẩn ảnh gốc)</option>
+                  <option value="image/png">PNG (Không nén)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-400 mb-1">Chất lượng JPG</label>
+                <select id="selectExportQuality" class="w-full bg-navy-950 border border-navy-700 rounded-xl px-2.5 py-2 text-xs font-semibold text-white outline-none">
+                  <option value="0.98" selected>98% (Rất cao)</option>
+                  <option value="0.95">95% (Cao)</option>
+                  <option value="1.0">100% (Tối đa)</option>
+                </select>
+              </div>
+            </div>
+
+            <button id="btnDownloadEdited" type="button" class="w-full py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              <span>Tải Ảnh Đã Sửa Về Máy</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'timemark_green_box_presets_v1';
+
+      // --- DOM References ---
+      const toastContainer = document.getElementById('toastContainer');
+      const resetModal = document.getElementById('resetModal');
+      const btnCancelReset = document.getElementById('btnCancelReset');
+      const btnConfirmReset = document.getElementById('btnConfirmReset');
+
+      const tabBtnLibrary = document.getElementById('tabBtnLibrary');
+      const tabBtnEdit = document.getElementById('tabBtnEdit');
+      const viewLibrary = document.getElementById('viewLibrary');
+      const viewEdit = document.getElementById('viewEdit');
+      const badgePresetCount = document.getElementById('badgePresetCount');
+      const libraryCountText = document.getElementById('libraryCountText');
+
+      // Tab 1 controls
+      const inputSampleImages = document.getElementById('inputSampleImages');
+      const btnExportPresets = document.getElementById('btnExportPresets');
+      const inputImportJson = document.getElementById('inputImportJson');
+      const btnOpenResetModal = document.getElementById('btnOpenResetModal');
+      const btnAutoDetectSample = document.getElementById('btnAutoDetectSample');
+      const sampleMetaLabel = document.getElementById('sampleMetaLabel');
+      const cropCanvas = document.getElementById('cropCanvas');
+      const cropEmptyOverlay = document.getElementById('cropEmptyOverlay');
+      const cropPreviewCanvas = document.getElementById('cropPreviewCanvas');
+      const cropPreviewPlaceholder = document.getElementById('cropPreviewPlaceholder');
+      const cropPixelDim = document.getElementById('cropPixelDim');
+
+      const cropRangeX = document.getElementById('cropRangeX');
+      const cropRangeY = document.getElementById('cropRangeY');
+      const cropRangeW = document.getElementById('cropRangeW');
+      const cropRangeH = document.getElementById('cropRangeH');
+      const cropRangeRadius = document.getElementById('cropRangeRadius');
+
+      const btnCropModeFull = document.getElementById('btnCropModeFull');
+      const btnCropModeTextOnly = document.getElementById('btnCropModeTextOnly');
+      const inputPresetLabel = document.getElementById('inputPresetLabel');
+      const pickerPresetTime = document.getElementById('pickerPresetTime');
+      const btnGuessTime = document.getElementById('btnGuessTime');
+      const btnSaveCropPreset = document.getElementById('btnSaveCropPreset');
+      const btnGoEditTab = document.getElementById('btnGoEditTab');
+
+      const batchQueueCard = document.getElementById('batchQueueCard');
+      const batchQueueCount = document.getElementById('batchQueueCount');
+      const batchQueueList = document.getElementById('batchQueueList');
+      const btnSaveAllBatchAuto = document.getElementById('btnSaveAllBatchAuto');
+      const presetLibraryGrid = document.getElementById('presetLibraryGrid');
+
+      // Tab 2 controls
+      const presetSelectorStrip = document.getElementById('presetSelectorStrip');
+      const selectedPresetBadge = document.getElementById('selectedPresetBadge');
+      const inputTargetImage = document.getElementById('inputTargetImage');
+      const btnDetectTargetBox = document.getElementById('btnDetectTargetBox');
+      const btnCompareHold = document.getElementById('btnCompareHold');
+      const btnZoomOut = document.getElementById('btnZoomOut');
+      const btnZoomIn = document.getElementById('btnZoomIn');
+      const btnZoomFit = document.getElementById('btnZoomFit');
+      const zoomLabel = document.getElementById('zoomLabel');
+
+      const targetCanvas = document.getElementById('targetCanvas');
+      const targetEmptyOverlay = document.getElementById('targetEmptyOverlay');
+      const loupeBox = document.getElementById('loupeBox');
+      const loupeCanvas = document.getElementById('loupeCanvas');
+      const targetInfoText = document.getElementById('targetInfoText');
+
+      const pasteRangeX = document.getElementById('pasteRangeX');
+      const pasteRangeY = document.getElementById('pasteRangeY');
+      const pasteRangeW = document.getElementById('pasteRangeW');
+      const pasteRangeH = document.getElementById('pasteRangeH');
+      const pasteRangeFeather = document.getElementById('pasteRangeFeather');
+      const pasteRangeOpacity = document.getElementById('pasteRangeOpacity');
+      const chkShowLoupe = document.getElementById('chkShowLoupe');
+      const btnMatchAspectRatio = document.getElementById('btnMatchAspectRatio');
+
+      const selectExportFormat = document.getElementById('selectExportFormat');
+      const selectExportQuality = document.getElementById('selectExportQuality');
+      const btnDownloadEdited = document.getElementById('btnDownloadEdited');
+
+      // --- Application State ---
+      const state = {
+        activeTab: 'library', // 'library' | 'edit'
+
+        // Saved green box presets: { id, label, dataUrl, width, height, radius, includeCheck, createdAt }
+        presets: [],
+        selectedPresetId: null,
+
+        // Sample image batch & active crop state (Tab 1)
+        sampleQueue: [], // { id, name, img, width, height, rect, suggestedLabel }
+        activeSampleIndex: -1,
+        cropRect: { x: 16, y: 760, w: 193, h: 66 },
+        cropRadius: 10,
+        includeCheck: true,
+        presetLabel: '',
+        cropDrag: {
+          active: false,
+          mode: null, // 'move' | 'se'
+          startPt: { x: 0, y: 0 },
+          startRect: null
+        },
+
+        // Target image & paste state (Tab 2)
+        targetHasImage: false,
+        targetImg: null,
+        targetWidth: 0,
+        targetHeight: 0,
+        targetFileName: 'timemark_edited',
+        pasteBox: { x: 16, y: 760, w: 193, h: 66 },
+        pasteFeather: 1.0,
+        pasteOpacity: 100,
+        showLoupe: true,
+        isComparing: false,
+        zoomMode: 'fit', // 'fit' | 'custom'
+        zoomScale: 1,
+        pasteDrag: {
+          active: false,
+          mode: null, // 'move' | 'se'
+          startPt: { x: 0, y: 0 },
+          startBox: null
+        }
+      };
+
+      // --- Toast Helper ---
+      function showToast(message, type = 'info') {
+        const el = document.createElement('div');
+        const styles = {
+          success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200',
+          warn: 'bg-amber-950/95 border-amber-500/50 text-amber-200',
+          error: 'bg-rose-950/95 border-rose-500/50 text-rose-200',
+          info: 'bg-navy-900/95 border-sky-500/40 text-slate-100'
+        };
+        el.className = `px-3.5 py-2.5 rounded-xl border text-xs font-medium shadow-xl backdrop-blur pointer-events-auto transition ${styles[type] || styles.info}`;
+        el.textContent = message;
+        toastContainer.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transform = 'translateY(-6px)';
+          setTimeout(() => el.remove(), 220);
+        }, 2800);
+      }
+
+      // --- LocalStorage Persistence ---
+      function savePresetsToStorage() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state.presets));
+        } catch (err) {
+          showToast('Bộ nhớ trình duyệt đầy — hãy xuất JSON hoặc xóa bớt khung cũ.', 'warn');
+        }
+      }
+
+      function loadPresetsFromStorage() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              state.presets = parsed;
+              if (state.presets.length > 0 && !state.selectedPresetId) {
+                state.selectedPresetId = state.presets[0].id;
+              }
+            }
+          }
+        } catch (err) {
+          state.presets = [];
+        }
+      }
+
+      // --- Tab Navigation ---
+      function switchTab(tab) {
+        state.activeTab = tab;
+        const isLib = tab === 'library';
+        viewLibrary.classList.toggle('hidden', !isLib);
+        viewEdit.classList.toggle('hidden', isLib);
+
+        tabBtnLibrary.className = isLib
+          ? 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition bg-emerald-500 text-slate-950 shadow-sm'
+          : 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition text-slate-300 hover:text-white';
+
+        tabBtnEdit.className = !isLib
+          ? 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition bg-emerald-500 text-slate-950 shadow-sm'
+          : 'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition text-slate-300 hover:text-white';
+
+        renderPresetSelectorStrip();
+        if (!isLib) {
+          syncPasteControls();
+          renderTargetCanvas();
+        } else {
+          renderCropCanvas();
+          renderCropPreview();
+        }
+      }
+
+      tabBtnLibrary.addEventListener('click', () => switchTab('library'));
+      tabBtnEdit.addEventListener('click', () => switchTab('edit'));
+      btnGoEditTab.addEventListener('click', () => switchTab('edit'));
+
+      // --- Image Loading Helper ---
+      function loadImageFromFile(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = reject;
+            img.src = reader.result;
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+      }
+
+      // --- Automatic Green Timemark Box Detection (độ phân giải gốc, thành phần liên thông + chấm điểm) ---
+      let lastDetectFound = false; // true nếu dò thấy khung thật, false nếu phải dùng vị trí dự phòng
+
+      function detectGreenTimestampBox(img) {
+        const W = img.naturalWidth || img.width;
+        const H = img.naturalHeight || img.height;
+
+        const fallback = () => {
+          lastDetectFound = false;
+          return {
+            x: Math.round(W * 0.02),
+            y: Math.round(H * 0.742),
+            w: Math.round(W * 0.251),
+            h: Math.round(H * 0.064)
+          };
+        };
+
+        const off = document.createElement('canvas');
+        off.width = W;
+        off.height = H;
+        const octx = off.getContext('2d', { willReadFrequently: true });
+        octx.drawImage(img, 0, 0);
+
+        // Vùng quét: 65% phía dưới, 70% bên trái
+        const sx0 = 0;
+        const sy0 = Math.floor(H * 0.35);
+        const sw = Math.floor(W * 0.70);
+        const sh = H - sy0;
+        if (sw < 20 || sh < 20) return fallback();
+        const d = octx.getImageData(sx0, sy0, sw, sh).data;
+
+        // Nhận diện xanh theo sắc độ + độ bão hòa (chịu được nén JPEG, sáng/tối)
+        const isGreen = (r, g, b) => {
+          const max = Math.max(r, g, b), min = Math.min(r, g, b);
+          if (max < 90 || g !== max) return false;
+          const delta = max - min;
+          if (delta / max < 0.45) return false;
+          const hue = 60 * (2 + (b - r) / delta);
+          return hue >= 120 && hue <= 165 && g > r * 1.5;
+        };
+
+        const mask = new Uint8Array(sw * sh);
+        for (let i = 0, p = 0; i < mask.length; i++, p += 4) {
+          mask[i] = isGreen(d[p], d[p + 1], d[p + 2]) ? 1 : 0;
+        }
+
+        // Lấp các lỗ do chữ trắng / dấu tích cắt ngang khung xanh
+        const closed = new Uint8Array(mask);
+        const gapH = Math.max(4, Math.round(W * 0.03));
+        const gapV = Math.max(3, Math.round(H * 0.012));
+        for (let y = 0; y < sh; y++) {
+          let last = -100000;
+          for (let x = 0; x < sw; x++) {
+            if (mask[y * sw + x]) {
+              if (x - last > 1 && x - last <= gapH) for (let k = last + 1; k < x; k++) closed[y * sw + k] = 1;
+              last = x;
+            }
+          }
+        }
+        for (let x = 0; x < sw; x++) {
+          let last = -100000;
+          for (let y = 0; y < sh; y++) {
+            if (closed[y * sw + x]) {
+              if (y - last > 1 && y - last <= gapV) for (let k = last + 1; k < y; k++) closed[k * sw + x] = 1;
+              last = y;
+            }
+          }
+        }
+
+        // Thành phần liên thông (flood fill dùng stack kiểu typed array)
+        const label = new Int32Array(sw * sh);
+        const stack = new Int32Array(sw * sh);
+        const comps = [];
+        let cur = 0;
+        for (let i = 0; i < closed.length; i++) {
+          if (!closed[i] || label[i]) continue;
+          cur++;
+          let sp = 0, count = 0, x0 = sw, y0 = sh, x1 = 0, y1 = 0;
+          stack[sp++] = i;
+          label[i] = cur;
+          while (sp > 0) {
+            const idx = stack[--sp];
+            const x = idx % sw, y = (idx / sw) | 0;
+            count++;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+            if (x > 0 && closed[idx - 1] && !label[idx - 1]) { label[idx - 1] = cur; stack[sp++] = idx - 1; }
+            if (x < sw - 1 && closed[idx + 1] && !label[idx + 1]) { label[idx + 1] = cur; stack[sp++] = idx + 1; }
+            if (y > 0 && closed[idx - sw] && !label[idx - sw]) { label[idx - sw] = cur; stack[sp++] = idx - sw; }
+            if (y < sh - 1 && closed[idx + sw] && !label[idx + sw]) { label[idx + sw] = cur; stack[sp++] = idx + sw; }
+          }
+          comps.push({ id: cur, count, x0, y0, x1, y1 });
+        }
+
+        // Chấm điểm: đặc, có chữ trắng bên trong, tỉ lệ ~2.8:1, nằm sát trái
+        let best = null, bestScore = 0;
+        const minW = W * 0.05, minH = H * 0.025;
+        for (const c of comps) {
+          const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1;
+          if (cw < minW || ch < minH || cw > W * 0.5 || ch > H * 0.2) continue;
+          const aspect = cw / ch;
+          if (aspect < 1.2 || aspect > 5.5) continue;
+
+          let greenRaw = 0, whiteIn = 0;
+          for (let y = c.y0; y <= c.y1; y++) {
+            for (let x = c.x0; x <= c.x1; x++) {
+              const i = y * sw + x;
+              if (label[i] !== c.id) continue;
+              if (mask[i]) greenRaw++;
+              else {
+                const p = i * 4;
+                if (d[p] > 190 && d[p + 1] > 190 && d[p + 2] > 190) whiteIn++;
+              }
+            }
+          }
+          const area = cw * ch;
+          if ((greenRaw + whiteIn) / area < 0.72 || greenRaw / area < 0.45) continue;
+
+          const whiteRatio = whiteIn / area;
+          const whiteScore = whiteRatio > 0.02 && whiteRatio < 0.40 ? 1 : 0.35;
+          const aspectScore = 1 - Math.min(1, Math.abs(aspect - 2.8) / 3);
+          const leftScore = 1 - Math.min(1, c.x0 / (W * 0.35));
+          const sizeScore = Math.min(1, area / (W * H * 0.004));
+          const score = ((greenRaw + whiteIn) / area) * 2 + whiteScore * 2 + aspectScore + leftScore * 0.8 + sizeScore * 0.6;
+          if (score > bestScore) { bestScore = score; best = c; }
+        }
+
+        if (!best) return fallback();
+
+        // Cắt sạch viền nhiễu: bỏ hàng/cột ngoài cùng có < 55% pixel xanh
+        let { x0, y0, x1, y1 } = best;
+        const rowFrac = y => { let g = 0; for (let x = x0; x <= x1; x++) if (label[y * sw + x] === best.id) g++; return g / (x1 - x0 + 1); };
+        const colFrac = x => { let g = 0; for (let y = y0; y <= y1; y++) if (label[y * sw + x] === best.id) g++; return g / (y1 - y0 + 1); };
+        while (y0 < y1 && rowFrac(y0) < 0.55) y0++;
+        while (y1 > y0 && rowFrac(y1) < 0.55) y1--;
+        while (x0 < x1 && colFrac(x0) < 0.55) x0++;
+        while (x1 > x0 && colFrac(x1) < 0.55) x1--;
+
+        const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+        if (bw < 8 || bh < 8) return fallback();
+
+        lastDetectFound = true;
+        return {
+          x: Math.max(0, sx0 + x0),
+          y: Math.max(0, sy0 + y0),
+          w: Math.min(W, bw),
+          h: Math.min(H, bh)
+        };
+      }
+
+      // Thử đoán nhãn HH:MM từ tên file nếu có dạng 14_22, 16-18, 1618...
+      function guessLabelFromFilename(name) {
+        const m1 = name.match(/(?:^|[^0-9])([01]?\d|2[0-3])[:_-]([0-5]\d)(?:[^0-9]|$)/);
+        if (m1) {
+          return `${String(m1[1]).padStart(2, '0')}:${m1[2]}`;
+        }
+        return '';
+      }
+
+      // --- Rounded Rect Helper ---
+      function roundedRectPath(ctx, x, y, w, h, r) {
+        const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+        ctx.beginPath();
+        ctx.moveTo(x + rad, y);
+        ctx.lineTo(x + w - rad, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+        ctx.lineTo(x + w, y + h - rad);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+        ctx.lineTo(x + rad, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+        ctx.lineTo(x, y + rad);
+        ctx.quadraticCurveTo(x, y, x + rad, y);
+        ctx.closePath();
+      }
+
+      // --- Build Cropped Cutout Canvas from Sample Image ---
+      function buildCutoutCanvas(img, rect, radius, includeCheck) {
+        const srcX = Math.max(0, Math.round(rect.x));
+        const srcY = Math.max(0, Math.round(rect.y));
+        const srcW = Math.max(10, Math.min(img.naturalWidth - srcX, Math.round(rect.w)));
+        const srcH = Math.max(10, Math.min(img.naturalHeight - srcY, Math.round(rect.h)));
+
+        // Nếu bỏ dấu tích, cắt bớt ~27% chiều rộng bên phải (nơi có vòng tròn dấu tích trắng)
+        const outW = includeCheck ? srcW : Math.max(16, Math.round(srcW * 0.72));
+        const outH = srcH;
+
+        const out = document.createElement('canvas');
+        out.width = outW;
+        out.height = outH;
+        const octx = out.getContext('2d');
+
+        octx.save();
+        if (radius > 0) {
+          roundedRectPath(octx, 0, 0, outW, outH, radius);
+          octx.clip();
+        }
+        octx.drawImage(img, srcX, srcY, outW, outH, 0, 0, outW, outH);
+        octx.restore();
+
+        return out;
+      }
+
+      // --- Sync Crop Sliders & Preview ---
+      function syncCropControls() {
+        const active = state.sampleQueue[state.activeSampleIndex];
+        const maxW = active ? active.width : 1200;
+        const maxH = active ? active.height : 1600;
+
+        cropRangeX.max = Math.max(10, maxW - 20);
+        cropRangeY.max = Math.max(10, maxH - 20);
+        cropRangeW.max = Math.max(50, maxW);
+        cropRangeH.max = Math.max(30, maxH);
+
+        cropRangeX.value = Math.round(state.cropRect.x);
+        cropRangeY.value = Math.round(state.cropRect.y);
+        cropRangeW.value = Math.round(state.cropRect.w);
+        cropRangeH.value = Math.round(state.cropRect.h);
+        cropRangeRadius.value = state.cropRadius;
+
+        document.getElementById('cropValX').textContent = Math.round(state.cropRect.x);
+        document.getElementById('cropValY').textContent = Math.round(state.cropRect.y);
+        document.getElementById('cropValW').textContent = Math.round(state.cropRect.w);
+        document.getElementById('cropValH').textContent = Math.round(state.cropRect.h);
+        document.getElementById('cropRadiusVal').textContent = `${state.cropRadius}px`;
+
+        btnCropModeFull.className = state.includeCheck
+          ? 'px-2.5 py-2 rounded-lg text-xs font-bold border border-emerald-500 bg-emerald-500/15 text-emerald-300 transition'
+          : 'px-2.5 py-2 rounded-lg text-xs font-bold border border-navy-700 bg-navy-900 text-slate-300 hover:border-slate-500 transition';
+
+        btnCropModeTextOnly.className = !state.includeCheck
+          ? 'px-2.5 py-2 rounded-lg text-xs font-bold border border-emerald-500 bg-emerald-500/15 text-emerald-300 transition'
+          : 'px-2.5 py-2 rounded-lg text-xs font-bold border border-navy-700 bg-navy-900 text-slate-300 hover:border-slate-500 transition';
+      }
+
+      function renderCropPreview() {
+        const active = state.sampleQueue[state.activeSampleIndex];
+        const pctx = cropPreviewCanvas.getContext('2d');
+        if (!active) {
+          cropPreviewCanvas.width = 0;
+          cropPreviewCanvas.height = 0;
+          cropPreviewPlaceholder.classList.remove('hidden');
+          cropPixelDim.textContent = '0 × 0 px';
+          return;
+        }
+
+        cropPreviewPlaceholder.classList.add('hidden');
+        const cutout = buildCutoutCanvas(active.img, state.cropRect, state.cropRadius, state.includeCheck);
+        cropPreviewCanvas.width = cutout.width;
+        cropPreviewCanvas.height = cutout.height;
+        pctx.clearRect(0, 0, cutout.width, cutout.height);
+        pctx.drawImage(cutout, 0, 0);
+        cropPixelDim.textContent = `${cutout.width} × ${cutout.height} px`;
+      }
+
+      function renderCropCanvas() {
+        const active = state.sampleQueue[state.activeSampleIndex];
+        const ctx = cropCanvas.getContext('2d');
+        if (!active) {
+          cropCanvas.width = 1;
+          cropCanvas.height = 1;
+          cropEmptyOverlay.classList.remove('hidden');
+          sampleMetaLabel.textContent = 'Chưa chọn ảnh mẫu';
+          return;
+        }
+
+        cropEmptyOverlay.classList.add('hidden');
+        sampleMetaLabel.textContent = `${active.name} (${active.width}×${active.height})`;
+
+        cropCanvas.width = active.width;
+        cropCanvas.height = active.height;
+        ctx.clearRect(0, 0, active.width, active.height);
+        ctx.drawImage(active.img, 0, 0);
+
+        const r = state.cropRect;
+        const drawW = state.includeCheck ? r.w : Math.max(16, r.w * 0.72);
+        const lineW = Math.max(2, active.width / 280);
+
+        // Vẽ vùng cắt nổi bật
+        ctx.save();
+        roundedRectPath(ctx, r.x, r.y, drawW, r.h, state.cropRadius);
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = lineW;
+        ctx.stroke();
+
+        // Nếu đang ở chế độ bỏ dấu tích, vẽ nét đứt phần bị cắt bỏ để người dùng dễ hình dung
+        if (!state.includeCheck && r.w > drawW) {
+          ctx.setLineDash([lineW * 2, lineW * 2]);
+          ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
+          ctx.strokeRect(r.x + drawW, r.y, r.w - drawW, r.h);
+          ctx.setLineDash([]);
+        }
+
+        // Tay nắm kéo góc dưới-phải
+        const handleSize = Math.max(10, lineW * 5);
+        ctx.fillStyle = '#10b981';
+        ctx.fillRect(r.x + drawW - handleSize / 2, r.y + r.h - handleSize / 2, handleSize, handleSize);
+        ctx.restore();
+      }
+
+      // --- Select Sample from Batch ---
+      function selectSampleIndex(idx) {
+        if (idx < 0 || idx >= state.sampleQueue.length) return;
+        state.activeSampleIndex = idx;
+        const item = state.sampleQueue[idx];
+        state.cropRect = { ...item.rect };
+        if (item.suggestedLabel) {
+          state.presetLabel = item.suggestedLabel;
+          inputPresetLabel.value = state.presetLabel;
+          if (/^\d{2}:\d{2}$/.test(state.presetLabel)) {
+            pickerPresetTime.value = state.presetLabel;
+          }
+        }
+        syncCropControls();
+        renderCropCanvas();
+        renderCropPreview();
+        renderBatchQueue();
+      }
+
+      function renderBatchQueue() {
+        if (state.sampleQueue.length === 0) {
+          batchQueueCard.classList.add('hidden');
+          return;
+        }
+        batchQueueCard.classList.remove('hidden');
+        batchQueueCount.textContent = state.sampleQueue.length;
+        batchQueueList.innerHTML = '';
+
+        state.sampleQueue.forEach((item, idx) => {
+          const isActive = idx === state.activeSampleIndex;
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = `shrink-0 w-28 rounded-xl border p-1.5 text-left transition ${
+            isActive
+              ? 'border-emerald-400 bg-emerald-500/15'
+              : 'border-navy-700 bg-navy-950/80 hover:border-slate-500'
+          }`;
+          card.innerHTML = `
+            <div class="w-full h-16 rounded-lg overflow-hidden bg-navy-900 mb-1">
+              <img src="${item.thumbUrl}" alt="${item.name}" class="w-full h-full object-cover" />
+            </div>
+            <div class="text-[10px] font-mono font-bold text-emerald-300 truncate">${item.suggestedLabel || 'Chưa gán giờ'}</div>
+            <div class="text-[9px] text-slate-400 truncate">${item.name}</div>
+          `;
+          card.addEventListener('click', () => selectSampleIndex(idx));
+          batchQueueList.appendChild(card);
+        });
+      }
+
+      // --- Handle Uploading Sample Images (1 or Multiple) ---
+      inputSampleImages.addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (files.length === 0) return;
+
+        showToast(`Đang phân tích ${files.length} ảnh mẫu...`, 'info');
+        for (const file of files) {
+          try {
+            const img = await loadImageFromFile(file);
+            const rect = detectGreenTimestampBox(img);
+            const suggestedLabel = guessLabelFromFilename(file.name);
+
+            // Tạo ảnh thu nhỏ nhanh cho hàng đợi
+            const tCanvas = document.createElement('canvas');
+            tCanvas.width = 160;
+            tCanvas.height = 120;
+            const tctx = tCanvas.getContext('2d');
+            tctx.drawImage(img, 0, 0, 160, 120);
+
+            state.sampleQueue.push({
+              id: `sample_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              name: file.name,
+              img,
+              width: img.naturalWidth,
+              height: img.naturalHeight,
+              rect,
+              suggestedLabel,
+              thumbUrl: tCanvas.toDataURL('image/jpeg', 0.7)
+            });
+          } catch (err) {
+            showToast(`Không đọc được ảnh: ${file.name}`, 'error');
+          }
+        }
+
+        if (state.activeSampleIndex === -1 && state.sampleQueue.length > 0) {
+          selectSampleIndex(0);
+        } else {
+          renderBatchQueue();
+        }
+        e.target.value = '';
+        showToast(`Đã nạp ${files.length} ảnh mẫu. Căn khung xanh và bấm "Lưu Khung Giờ Vào Kho".`, 'success');
+      });
+
+      // --- Save Current Crop as Preset ---
+      function saveCurrentCropPreset(customItem = null) {
+        const active = customItem || state.sampleQueue[state.activeSampleIndex];
+        if (!active) {
+          showToast('Vui lòng chọn hoặc tải ảnh mẫu trước.', 'warn');
+          return null;
+        }
+
+        const rect = customItem ? customItem.rect : state.cropRect;
+        const labelRaw = (customItem ? customItem.suggestedLabel : inputPresetLabel.value).trim();
+        const label = labelRaw || `Giờ ${state.presets.length + 1}`;
+
+        const cutout = buildCutoutCanvas(active.img, rect, state.cropRadius, state.includeCheck);
+        const dataUrl = cutout.toDataURL('image/png');
+
+        // Nếu đã có preset cùng nhãn giờ thì cập nhật đè hoặc thêm mới nếu khác
+        const existingIdx = state.presets.findIndex(p => p.label.toLowerCase() === label.toLowerCase());
+        const presetObj = {
+          id: existingIdx >= 0 ? state.presets[existingIdx].id : `preset_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          label,
+          dataUrl,
+          width: cutout.width,
+          height: cutout.height,
+          radius: state.cropRadius,
+          includeCheck: state.includeCheck,
+          updatedAt: Date.now()
+        };
+
+        if (existingIdx >= 0) {
+          state.presets[existingIdx] = presetObj;
+        } else {
+          state.presets.push(presetObj);
+          state.presets.sort((a, b) => a.label.localeCompare(b.label, 'vi'));
+        }
+
+        state.selectedPresetId = presetObj.id;
+        savePresetsToStorage();
+        renderPresetLibrary();
+        renderPresetSelectorStrip();
+        return presetObj;
+      }
+
+      btnSaveCropPreset.addEventListener('click', () => {
+        const saved = saveCurrentCropPreset();
+        if (saved) {
+          showToast(`Đã lưu khung giờ "${saved.label}" (${saved.width}×${saved.height}px) vào kho!`, 'success');
+        }
+      });
+
+      // Lưu hàng loạt toàn bộ ảnh mẫu trong hàng đợi
+      btnSaveAllBatchAuto.addEventListener('click', () => {
+        if (state.sampleQueue.length === 0) return;
+        let count = 0;
+        state.sampleQueue.forEach((item, i) => {
+          if (!item.suggestedLabel) {
+            item.suggestedLabel = `Mẫu ${String(i + 1).padStart(2, '0')}`;
+          }
+          const res = saveCurrentCropPreset(item);
+          if (res) count++;
+        });
+        showToast(`Đã tự cắt & lưu ${count} khung giờ từ ảnh mẫu vào kho!`, 'success');
+      });
+
+      // --- Render Preset Library Grid (Tab 1) & Selector Strip (Tab 2) ---
+      function renderPresetLibrary() {
+        badgePresetCount.textContent = state.presets.length;
+        libraryCountText.textContent = state.presets.length;
+
+        if (state.presets.length === 0) {
+          presetLibraryGrid.innerHTML = `
+            <div class="col-span-full py-8 text-center border border-dashed border-navy-700 rounded-xl bg-navy-950/40">
+              <p class="text-xs sm:text-sm font-semibold text-slate-300">Kho khung giờ đang trống</p>
+              <p class="text-[11px] text-slate-400 mt-1">Tải ảnh mẫu Timemark ở trên, cắt khung xanh và bấm "Lưu Khung Giờ Vào Kho".</p>
+            </div>
+          `;
+          return;
+        }
+
+        presetLibraryGrid.innerHTML = '';
+        state.presets.forEach(preset => {
+          const isSelected = preset.id === state.selectedPresetId;
+          const card = document.createElement('div');
+          card.className = `rounded-xl border p-2.5 flex flex-col justify-between gap-2 transition ${
+            isSelected
+              ? 'border-emerald-400 bg-emerald-500/10 shadow-md shadow-emerald-500/10'
+              : 'border-navy-800 bg-navy-950/75 hover:border-navy-600'
+          }`;
+
+          card.innerHTML = `
+            <div class="checker-bg rounded-lg p-2 flex items-center justify-center min-h-[54px] cursor-pointer preset-use-trigger">
+              <img src="${preset.dataUrl}" alt="${preset.label}" class="max-h-11 max-w-full object-contain rounded" />
+            </div>
+            <div class="flex items-center justify-between gap-1">
+              <button type="button" class="preset-use-trigger text-left flex-1 min-w-0">
+                <div class="text-sm font-mono font-extrabold text-white truncate">${preset.label}</div>
+                <div class="text-[10px] font-mono text-slate-400">${preset.width}×${preset.height}px</div>
+              </button>
+              <button type="button" class="preset-delete-btn p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-950/50 transition" title="Xóa khung giờ này">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          `;
+
+          card.querySelectorAll('.preset-use-trigger').forEach(el => {
+            el.addEventListener('click', () => {
+              applyPresetToTarget(preset.id);
+              switchTab('edit');
+            });
+          });
+
+          card.querySelector('.preset-delete-btn').addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            state.presets = state.presets.filter(p => p.id !== preset.id);
+            if (state.selectedPresetId === preset.id) {
+              state.selectedPresetId = state.presets[0]?.id || null;
+            }
+            savePresetsToStorage();
+            renderPresetLibrary();
+            renderPresetSelectorStrip();
+            renderTargetCanvas();
+            showToast(`Đã xóa khung giờ "${preset.label}"`, 'info');
+          });
+
+          presetLibraryGrid.appendChild(card);
+        });
+      }
+
+      function renderPresetSelectorStrip() {
+        const selected = state.presets.find(p => p.id === state.selectedPresetId);
+        selectedPresetBadge.textContent = selected
+          ? `Đang chọn: ${selected.label} (${selected.width}×${selected.height})`
+          : 'Chưa chọn giờ';
+
+        if (state.presets.length === 0) {
+          presetSelectorStrip.innerHTML = `
+            <div class="text-xs text-slate-400 py-2 flex items-center gap-2">
+              <span>Chưa có khung giờ nào trong kho.</span>
+              <button id="btnQuickGoLib" type="button" class="text-emerald-400 underline font-semibold">Cắt khung giờ ngay →</button>
+            </div>
+          `;
+          const quickBtn = document.getElementById('btnQuickGoLib');
+          if (quickBtn) quickBtn.addEventListener('click', () => switchTab('library'));
+          return;
+        }
+
+        presetSelectorStrip.innerHTML = '';
+        state.presets.forEach(preset => {
+          const active = preset.id === state.selectedPresetId;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `shrink-0 px-3 py-2 rounded-xl border flex items-center gap-2.5 transition ${
+            active
+              ? 'border-emerald-400 bg-emerald-500/20 text-white shadow-sm'
+              : 'border-navy-700 bg-navy-950/80 text-slate-300 hover:border-slate-500'
+          }`;
+          btn.innerHTML = `
+            <img src="${preset.dataUrl}" alt="${preset.label}" class="h-7 w-auto rounded object-contain bg-navy-900 px-1" />
+            <span class="font-mono font-extrabold text-sm ${active ? 'text-emerald-300' : 'text-white'}">${preset.label}</span>
+          `;
+          btn.addEventListener('click', () => {
+            applyPresetToTarget(preset.id);
+          });
+          presetSelectorStrip.appendChild(btn);
+        });
+      }
+
+      // --- Apply Preset to Target Image ---
+      function applyPresetToTarget(presetId) {
+        state.selectedPresetId = presetId;
+        const preset = state.presets.find(p => p.id === presetId);
+        renderPresetLibrary();
+        renderPresetSelectorStrip();
+
+        if (!preset) return;
+
+        if (state.targetHasImage && state.pasteBox.w > 0 && state.pasteBox.h > 0) {
+          // Giữ vị trí X, Y và chiều cao hiện tại, căn chiều rộng theo tỷ lệ gốc của miếng cắt
+          const aspect = preset.width / Math.max(1, preset.height);
+          const curH = state.pasteBox.h;
+          state.pasteBox.w = Math.max(25, Math.round(curH * aspect));
+          syncPasteControls();
+        }
+        renderTargetCanvas();
+        showToast(`Đã áp dụng khung giờ "${preset.label}"`, 'success');
+      }
+
+      // --- Target Image Upload & Auto Detect ---
+      inputTargetImage.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          const img = await loadImageFromFile(file);
+          state.targetImg = img;
+          state.targetHasImage = true;
+          state.targetWidth = img.naturalWidth;
+          state.targetHeight = img.naturalHeight;
+          state.targetFileName = file.name.replace(/\.[^.]+$/, '');
+          targetEmptyOverlay.classList.add('hidden');
+
+          const detected = detectGreenTimestampBox(img);
+          const selectedPreset = state.presets.find(p => p.id === state.selectedPresetId);
+          if (selectedPreset) {
+            const aspect = selectedPreset.width / Math.max(1, selectedPreset.height);
+            state.pasteBox = {
+              x: detected.x,
+              y: detected.y,
+              h: detected.h,
+              w: Math.round(detected.h * aspect)
+            };
+          } else {
+            state.pasteBox = { ...detected };
+          }
+
+          syncPasteControls();
+          renderTargetCanvas();
+          showToast(`Đã tải ảnh gốc (${state.targetWidth}×${state.targetHeight}px)`, 'success');
+        } catch (err) {
+          showToast('Không thể mở ảnh cần sửa.', 'error');
+        }
+        e.target.value = '';
+      });
+
+      btnDetectTargetBox.addEventListener('click', () => {
+        if (!state.targetHasImage) return showToast('Vui lòng tải ảnh cần sửa trước.', 'warn');
+        const detected = detectGreenTimestampBox(state.targetImg);
+        state.pasteBox = { ...detected };
+        syncPasteControls();
+        renderTargetCanvas();
+        if (lastDetectFound) showToast('Đã tự dò vị trí khung xanh trên ảnh!', 'success');
+        else showToast('Không tìm thấy khung xanh, đang dùng vị trí ước lượng. Hãy kéo chỉnh tay.', 'warn');
+      });
+
+      btnMatchAspectRatio.addEventListener('click', () => {
+        const preset = state.presets.find(p => p.id === state.selectedPresetId);
+        if (!preset) return showToast('Hãy chọn một khung giờ đã lưu trước.', 'warn');
+        const aspect = preset.width / Math.max(1, preset.height);
+        state.pasteBox.w = Math.max(25, Math.round(state.pasteBox.h * aspect));
+        syncPasteControls();
+        renderTargetCanvas();
+      });
+
+      function syncPasteControls() {
+        const maxW = state.targetHasImage ? state.targetWidth : 1200;
+        const maxH = state.targetHasImage ? state.targetHeight : 1600;
+
+        pasteRangeX.max = Math.max(10, maxW - 20);
+        pasteRangeY.max = Math.max(10, maxH - 20);
+        pasteRangeW.max = Math.max(50, maxW);
+        pasteRangeH.max = Math.max(30, maxH);
+
+        pasteRangeX.value = Math.round(state.pasteBox.x);
+        pasteRangeY.value = Math.round(state.pasteBox.y);
+        pasteRangeW.value = Math.round(state.pasteBox.w);
+        pasteRangeH.value = Math.round(state.pasteBox.h);
+        pasteRangeFeather.value = state.pasteFeather;
+        pasteRangeOpacity.value = state.pasteOpacity;
+
+        document.getElementById('pasteValX').textContent = Math.round(state.pasteBox.x);
+        document.getElementById('pasteValY').textContent = Math.round(state.pasteBox.y);
+        document.getElementById('pasteValW').textContent = Math.round(state.pasteBox.w);
+        document.getElementById('pasteValH').textContent = Math.round(state.pasteBox.h);
+        document.getElementById('pasteValFeather').textContent = `${state.pasteFeather.toFixed(1)}px`;
+        document.getElementById('pasteValOpacity').textContent = `${state.pasteOpacity}%`;
+
+        targetInfoText.textContent = state.targetHasImage
+          ? `${state.targetWidth}×${state.targetHeight}px • X:${Math.round(state.pasteBox.x)} Y:${Math.round(state.pasteBox.y)}`
+          : 'Chưa có ảnh • Kéo khung để căn khớp';
+      }
+
+      // --- Render Target Canvas (Full Resolution Pipeline) ---
+      const presetImgCache = new Map();
+
+      function getPresetImageElement(preset, cb) {
+        if (presetImgCache.has(preset.id)) {
+          const cached = presetImgCache.get(preset.id);
+          if (cached.src === preset.dataUrl && cached.complete) {
+            cb(cached);
+            return;
+          }
+        }
+        const img = new Image();
+        img.onload = () => {
+          presetImgCache.set(preset.id, img);
+          cb(img);
+        };
+        img.src = preset.dataUrl;
+      }
+
+      function renderTargetCanvas(forExport = false) {
+        const ctx = targetCanvas.getContext('2d');
+        if (!state.targetHasImage) {
+          targetCanvas.width = 1;
+          targetCanvas.height = 1;
+          return;
+        }
+
+        targetCanvas.width = state.targetWidth;
+        targetCanvas.height = state.targetHeight;
+        ctx.clearRect(0, 0, state.targetWidth, state.targetHeight);
+        ctx.drawImage(state.targetImg, 0, 0, state.targetWidth, state.targetHeight);
+
+        const selectedPreset = state.presets.find(p => p.id === state.selectedPresetId);
+        if (!state.isComparing && selectedPreset) {
+          getPresetImageElement(selectedPreset, (pImg) => {
+            const b = state.pasteBox;
+            ctx.save();
+            ctx.globalAlpha = state.pasteOpacity / 100;
+            if (state.pasteFeather > 0) {
+              ctx.filter = `blur(${state.pasteFeather}px)`;
+              ctx.drawImage(pImg, b.x, b.y, b.w, b.h);
+              ctx.filter = 'none';
+            }
+            ctx.drawImage(pImg, b.x, b.y, b.w, b.h);
+            ctx.restore();
+
+            if (!forExport) {
+              drawPasteOverlayHandles(ctx, b);
+            }
+          });
+          return;
+        }
+
+        if (!forExport) {
+          drawPasteOverlayHandles(ctx, state.pasteBox);
+        }
+      }
+
+      function drawPasteOverlayHandles(ctx, b) {
+        const lineW = Math.max(2, state.targetWidth / 320);
+        ctx.save();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = lineW;
+        ctx.setLineDash([lineW * 2.5, lineW * 1.5]);
+        ctx.strokeRect(b.x, b.y, b.w, b.h);
+        ctx.setLineDash([]);
+
+        const hSize = Math.max(10, lineW * 5);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(b.x + b.w - hSize / 2, b.y + b.h - hSize / 2, hSize, hSize);
+        ctx.restore();
+      }
+
+      // --- 4X Loupe Helper ---
+      function updateLoupe(imgX, imgY) {
+        if (!state.showLoupe || !state.targetHasImage) {
+          loupeBox.classList.add('hidden');
+          return;
+        }
+        loupeBox.classList.remove('hidden');
+        const lctx = loupeCanvas.getContext('2d');
+        const srcSize = 24;
+        const sx = Math.max(0, Math.min(state.targetWidth - srcSize, Math.round(imgX - srcSize / 2)));
+        const sy = Math.max(0, Math.min(state.targetHeight - srcSize, Math.round(imgY - srcSize / 2)));
+
+        // Render hiện trạng (gồm cả khung đã dán) lên offscreen để soi chính xác pixel sau khi dán
+        const temp = document.createElement('canvas');
+        temp.width = state.targetWidth;
+        temp.height = state.targetHeight;
+        const tctx = temp.getContext('2d');
+        tctx.drawImage(state.targetImg, 0, 0);
+
+        const selectedPreset = state.presets.find(p => p.id === state.selectedPresetId);
+        if (selectedPreset && presetImgCache.has(selectedPreset.id)) {
+          const pImg = presetImgCache.get(selectedPreset.id);
+          const b = state.pasteBox;
+          tctx.save();
+          tctx.globalAlpha = state.pasteOpacity / 100;
+          tctx.drawImage(pImg, b.x, b.y, b.w, b.h);
+          tctx.restore();
+        }
+
+        lctx.imageSmoothingEnabled = false;
+        lctx.clearRect(0, 0, loupeCanvas.width, loupeCanvas.height);
+        lctx.drawImage(temp, sx, sy, srcSize, srcSize, 0, 0, loupeCanvas.width, loupeCanvas.height);
+      }
+
+      // --- Pointer Coordinate Mapping & Dragging (Crop Canvas & Target Canvas) ---
+      function clientToCanvasImageCoords(canvas, clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / Math.max(1, rect.width);
+        const scaleY = canvas.height / Math.max(1, rect.height);
+        return {
+          x: (clientX - rect.left) * scaleX,
+          y: (clientY - rect.top) * scaleY
+        };
+      }
+
+      // Crop Canvas Events
+      function onCropPointerDown(clientX, clientY) {
+        if (state.activeSampleIndex < 0) return;
+        const pt = clientToCanvasImageCoords(cropCanvas, clientX, clientY);
+        const r = state.cropRect;
+        const drawW = state.includeCheck ? r.w : Math.max(16, r.w * 0.72);
+        const tol = Math.max(18, state.cropCanvasWidth / 35 || 22);
+
+        const nearSE = Math.abs(pt.x - (r.x + drawW)) <= tol && Math.abs(pt.y - (r.y + r.h)) <= tol;
+        state.cropDrag = {
+          active: true,
+          mode: nearSE ? 'se' : 'move',
+          startPt: pt,
+          startRect: { ...r }
+        };
+      }
+
+      function onCropPointerMove(clientX, clientY) {
+        if (!state.cropDrag.active || state.activeSampleIndex < 0) return;
+        const active = state.sampleQueue[state.activeSampleIndex];
+        const pt = clientToCanvasImageCoords(cropCanvas, clientX, clientY);
+        const dx = pt.x - state.cropDrag.startPt.x;
+        const dy = pt.y - state.cropDrag.startPt.y;
+        const sr = state.cropDrag.startRect;
+
+        if (state.cropDrag.mode === 'move') {
+          state.cropRect.x = Math.max(0, Math.min(active.width - sr.w, Math.round(sr.x + dx)));
+          state.cropRect.y = Math.max(0, Math.min(active.height - sr.h, Math.round(sr.y + dy)));
+        } else {
+          state.cropRect.w = Math.max(40, Math.min(active.width - sr.x, Math.round(sr.w + dx)));
+          state.cropRect.h = Math.max(24, Math.min(active.height - sr.y, Math.round(sr.h + dy)));
+        }
+
+        syncCropControls();
+        renderCropCanvas();
+        renderCropPreview();
+      }
+
+      function onCropPointerUp() {
+        state.cropDrag.active = false;
+        state.cropDrag.mode = null;
+      }
+
+      cropCanvas.addEventListener('mousedown', e => onCropPointerDown(e.clientX, e.clientY));
+      window.addEventListener('mousemove', e => {
+        if (state.cropDrag.active) onCropPointerMove(e.clientX, e.clientY);
+      });
+      window.addEventListener('mouseup', onCropPointerUp);
+
+      cropCanvas.addEventListener('touchstart', e => {
+        if (e.touches.length > 0) {
+          onCropPointerDown(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: true });
+      window.addEventListener('touchmove', e => {
+        if (state.cropDrag.active && e.touches.length > 0) {
+          onCropPointerMove(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: true });
+      window.addEventListener('touchend', onCropPointerUp);
+
+      // Target Canvas Events
+      function onTargetPointerDown(clientX, clientY) {
+        if (!state.targetHasImage) return;
+        const pt = clientToCanvasImageCoords(targetCanvas, clientX, clientY);
+        const b = state.pasteBox;
+        const tol = Math.max(18, state.targetWidth / 35);
+        const nearSE = Math.abs(pt.x - (b.x + b.w)) <= tol && Math.abs(pt.y - (b.y + b.h)) <= tol;
+
+        state.pasteDrag = {
+          active: true,
+          mode: nearSE ? 'se' : 'move',
+          startPt: pt,
+          startBox: { ...b }
+        };
+        updateLoupe(pt.x, pt.y);
+      }
+
+      function onTargetPointerMove(clientX, clientY) {
+        if (!state.targetHasImage) return;
+        const pt = clientToCanvasImageCoords(targetCanvas, clientX, clientY);
+        if (state.pasteDrag.active) {
+          updateLoupe(pt.x, pt.y);
+          const dx = pt.x - state.pasteDrag.startPt.x;
+          const dy = pt.y - state.pasteDrag.startPt.y;
+          const sb = state.pasteDrag.startBox;
+
+          if (state.pasteDrag.mode === 'move') {
+            state.pasteBox.x = Math.max(0, Math.min(state.targetWidth - sb.w, Math.round(sb.x + dx)));
+            state.pasteBox.y = Math.max(0, Math.min(state.targetHeight - sb.h, Math.round(sb.y + dy)));
+          } else {
+            state.pasteBox.w = Math.max(25, Math.min(state.targetWidth - sb.x, Math.round(sb.w + dx)));
+            state.pasteBox.h = Math.max(18, Math.min(state.targetHeight - sb.y, Math.round(sb.h + dy)));
+          }
+          syncPasteControls();
+          renderTargetCanvas();
+        }
+      }
+
+      function onTargetPointerUp() {
+        state.pasteDrag.active = false;
+        state.pasteDrag.mode = null;
+        loupeBox.classList.add('hidden');
+      }
+
+      targetCanvas.addEventListener('mousedown', e => onTargetPointerDown(e.clientX, e.clientY));
+      window.addEventListener('mousemove', e => {
+        if (state.pasteDrag.active) onTargetPointerMove(e.clientX, e.clientY);
+      });
+      window.addEventListener('mouseup', onTargetPointerUp);
+
+      targetCanvas.addEventListener('touchstart', e => {
+        if (e.touches.length > 0) {
+          onTargetPointerDown(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: true });
+      window.addEventListener('touchmove', e => {
+        if (state.pasteDrag.active && e.touches.length > 0) {
+          onTargetPointerMove(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      }, { passive: true });
+      window.addEventListener('touchend', onTargetPointerUp);
+
+      // --- Zoom & Compare ---
+      function applyZoomDisplay() {
+        if (state.zoomMode === 'fit') {
+          targetCanvas.style.width = '';
+          targetCanvas.style.height = '';
+          targetCanvas.classList.add('max-w-full', 'max-h-full');
+          zoomLabel.textContent = 'Vừa';
+        } else {
+          targetCanvas.classList.remove('max-w-full', 'max-h-full');
+          targetCanvas.style.width = `${Math.round(state.targetWidth * state.zoomScale)}px`;
+          targetCanvas.style.height = `${Math.round(state.targetHeight * state.zoomScale)}px`;
+          zoomLabel.textContent = `${Math.round(state.zoomScale * 100)}%`;
+        }
+      }
+
+      btnZoomFit.addEventListener('click', () => {
+        state.zoomMode = 'fit';
+        state.zoomScale = 1;
+        applyZoomDisplay();
+      });
+
+      btnZoomIn.addEventListener('click', () => {
+        if (!state.targetHasImage) return;
+        const base = state.zoomMode === 'fit' ? 0.5 : state.zoomScale;
+        state.zoomMode = 'custom';
+        state.zoomScale = Math.min(2.5, +(base + 0.25).toFixed(2));
+        applyZoomDisplay();
+      });
+
+      btnZoomOut.addEventListener('click', () => {
+        if (!state.targetHasImage) return;
+        const base = state.zoomMode === 'fit' ? 0.5 : state.zoomScale;
+        state.zoomMode = 'custom';
+        state.zoomScale = Math.max(0.2, +(base - 0.2).toFixed(2));
+        applyZoomDisplay();
+      });
+
+      const startCompare = () => {
+        state.isComparing = true;
+        renderTargetCanvas();
+      };
+      const endCompare = () => {
+        state.isComparing = false;
+        renderTargetCanvas();
+      };
+      btnCompareHold.addEventListener('mousedown', startCompare);
+      btnCompareHold.addEventListener('mouseup', endCompare);
+      btnCompareHold.addEventListener('mouseleave', endCompare);
+      btnCompareHold.addEventListener('touchstart', startCompare, { passive: true });
+      btnCompareHold.addEventListener('touchend', endCompare);
+
+      // --- 1px Nudge Arrows & Keyboard Arrows ---
+      function nudgeBox(dx, dy) {
+        if (!state.targetHasImage) return;
+        state.pasteBox.x = Math.max(0, Math.min(state.targetWidth - state.pasteBox.w, state.pasteBox.x + dx));
+        state.pasteBox.y = Math.max(0, Math.min(state.targetHeight - state.pasteBox.h, state.pasteBox.y + dy));
+        syncPasteControls();
+        renderTargetCanvas();
+      }
+
+      document.getElementById('nudgeLeft').addEventListener('click', () => nudgeBox(-1, 0));
+      document.getElementById('nudgeRight').addEventListener('click', () => nudgeBox(1, 0));
+      document.getElementById('nudgeUp').addEventListener('click', () => nudgeBox(0, -1));
+      document.getElementById('nudgeDown').addEventListener('click', () => nudgeBox(0, 1));
+
+      window.addEventListener('keydown', (e) => {
+        if (state.activeTab !== 'edit' || !state.targetHasImage) return;
+        if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+        const step = e.shiftKey ? 10 : 1;
+        if (e.key === 'ArrowLeft') { e.preventDefault(); nudgeBox(-step, 0); }
+        if (e.key === 'ArrowRight') { e.preventDefault(); nudgeBox(step, 0); }
+        if (e.key === 'ArrowUp') { e.preventDefault(); nudgeBox(0, -step); }
+        if (e.key === 'ArrowDown') { e.preventDefault(); nudgeBox(0, step); }
+      });
+
+      // --- Bind Crop & Paste Sliders ---
+      cropRangeX.addEventListener('input', () => { state.cropRect.x = +cropRangeX.value; syncCropControls(); renderCropCanvas(); renderCropPreview(); });
+      cropRangeY.addEventListener('input', () => { state.cropRect.y = +cropRangeY.value; syncCropControls(); renderCropCanvas(); renderCropPreview(); });
+      cropRangeW.addEventListener('input', () => { state.cropRect.w = +cropRangeW.value; syncCropControls(); renderCropCanvas(); renderCropPreview(); });
+      cropRangeH.addEventListener('input', () => { state.cropRect.h = +cropRangeH.value; syncCropControls(); renderCropCanvas(); renderCropPreview(); });
+      cropRangeRadius.addEventListener('input', () => { state.cropRadius = +cropRangeRadius.value; syncCropControls(); renderCropCanvas(); renderCropPreview(); });
+
+      btnCropModeFull.addEventListener('click', () => { state.includeCheck = true; syncCropControls(); renderCropCanvas(); renderCropPreview(); });
+      btnCropModeTextOnly.addEventListener('click', () => { state.includeCheck = false; syncCropControls(); renderCropCanvas(); renderCropPreview(); });
+
+      btnAutoDetectSample.addEventListener('click', () => {
+        const active = state.sampleQueue[state.activeSampleIndex];
+        if (!active) return showToast('Vui lòng chọn ảnh mẫu trước.', 'warn');
+        state.cropRect = detectGreenTimestampBox(active.img);
+        syncCropControls();
+        renderCropCanvas();
+        renderCropPreview();
+        if (lastDetectFound) showToast('Đã tự động dò khung xanh trên ảnh mẫu!', 'success');
+        else showToast('Không tìm thấy khung xanh, đang dùng vị trí ước lượng. Hãy kéo chỉnh tay.', 'warn');
+      });
+
+      inputPresetLabel.addEventListener('input', e => {
+        state.presetLabel = e.target.value;
+        if (/^\d{2}:\d{2}$/.test(state.presetLabel)) {
+          pickerPresetTime.value = state.presetLabel;
+        }
+      });
+
+      pickerPresetTime.addEventListener('input', e => {
+        if (e.target.value) {
+          state.presetLabel = e.target.value;
+          inputPresetLabel.value = state.presetLabel;
+        }
+      });
+
+      document.querySelectorAll('.quick-label-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const val = btn.getAttribute('data-quick-label');
+          state.presetLabel = val;
+          inputPresetLabel.value = val;
+          pickerPresetTime.value = val;
+        });
+      });
+
+      btnGuessTime.addEventListener('click', () => {
+        const active = state.sampleQueue[state.activeSampleIndex];
+        const guessed = active ? guessLabelFromFilename(active.name) : '';
+        if (guessed) {
+          state.presetLabel = guessed;
+          inputPresetLabel.value = guessed;
+          pickerPresetTime.value = guessed;
+          showToast(`Nhận diện được giờ "${guessed}" từ tên file`, 'success');
+        } else {
+          showToast('Hãy gõ nhanh giờ (VD: 16:18) vào ô bên cạnh.', 'info');
+          inputPresetLabel.focus();
+        }
+      });
+
+      pasteRangeX.addEventListener('input', () => { state.pasteBox.x = +pasteRangeX.value; syncPasteControls(); renderTargetCanvas(); });
+      pasteRangeY.addEventListener('input', () => { state.pasteBox.y = +pasteRangeY.value; syncPasteControls(); renderTargetCanvas(); });
+      pasteRangeW.addEventListener('input', () => { state.pasteBox.w = +pasteRangeW.value; syncPasteControls(); renderTargetCanvas(); });
+      pasteRangeH.addEventListener('input', () => { state.pasteBox.h = +pasteRangeH.value; syncPasteControls(); renderTargetCanvas(); });
+      pasteRangeFeather.addEventListener('input', () => { state.pasteFeather = +pasteRangeFeather.value; syncPasteControls(); renderTargetCanvas(); });
+      pasteRangeOpacity.addEventListener('input', () => { state.pasteOpacity = +pasteRangeOpacity.value; syncPasteControls(); renderTargetCanvas(); });
+      chkShowLoupe.addEventListener('change', () => { state.showLoupe = chkShowLoupe.checked; });
+
+      // --- Export / Import JSON Backup & Reset Modal ---
+      btnExportPresets.addEventListener('click', () => {
+        if (state.presets.length === 0) return showToast('Kho khung giờ đang trống.', 'warn');
+        const blob = new Blob([JSON.stringify(state.presets, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `timemark_presets_${Date.now()}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast(`Đã xuất ${state.presets.length} khung giờ ra file JSON!`, 'success');
+      });
+
+      inputImportJson.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const arr = JSON.parse(text);
+          if (!Array.isArray(arr)) throw new Error('Invalid format');
+          let added = 0;
+          arr.forEach(item => {
+            if (item && item.label && item.dataUrl) {
+              const idx = state.presets.findIndex(p => p.label.toLowerCase() === String(item.label).toLowerCase());
+              const clean = {
+                id: item.id || `imp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                label: String(item.label),
+                dataUrl: String(item.dataUrl),
+                width: Number(item.width) || 190,
+                height: Number(item.height) || 64,
+                radius: Number(item.radius) || 10,
+                includeCheck: item.includeCheck !== false,
+                updatedAt: Date.now()
+              };
+              if (idx >= 0) state.presets[idx] = clean;
+              else state.presets.push(clean);
+              added++;
+            }
+          });
+          savePresetsToStorage();
+          renderPresetLibrary();
+          renderPresetSelectorStrip();
+          showToast(`Đã nhập thành công ${added} khung giờ từ JSON!`, 'success');
+        } catch (err) {
+          showToast('File JSON không hợp lệ.', 'error');
+        }
+        e.target.value = '';
+      });
+
+      btnOpenResetModal.addEventListener('click', () => {
+        resetModal.classList.remove('hidden');
+        resetModal.classList.add('flex');
+      });
+      btnCancelReset.addEventListener('click', () => {
+        resetModal.classList.add('hidden');
+        resetModal.classList.remove('flex');
+      });
+      btnConfirmReset.addEventListener('click', () => {
+        state.presets = [];
+        state.selectedPresetId = null;
+        savePresetsToStorage();
+        renderPresetLibrary();
+        renderPresetSelectorStrip();
+        renderTargetCanvas();
+        resetModal.classList.add('hidden');
+        resetModal.classList.remove('flex');
+        showToast('Đã xóa toàn bộ kho khung giờ.', 'info');
+      });
+
+      // --- Download Full-Resolution Edited Image ---
+      btnDownloadEdited.addEventListener('click', () => {
+        if (!state.targetHasImage) {
+          return showToast('Vui lòng tải ảnh cần sửa ở tab "2. Sửa Ảnh" trước.', 'warn');
+        }
+
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = state.targetWidth;
+        outCanvas.height = state.targetHeight;
+        const octx = outCanvas.getContext('2d');
+        octx.drawImage(state.targetImg, 0, 0, state.targetWidth, state.targetHeight);
+
+        const selectedPreset = state.presets.find(p => p.id === state.selectedPresetId);
+        const finishExport = (pImg) => {
+          if (pImg) {
+            const b = state.pasteBox;
+            octx.save();
+            octx.globalAlpha = state.pasteOpacity / 100;
+            if (state.pasteFeather > 0) {
+              octx.filter = `blur(${state.pasteFeather}px)`;
+              octx.drawImage(pImg, b.x, b.y, b.w, b.h);
+              octx.filter = 'none';
+            }
+            octx.drawImage(pImg, b.x, b.y, b.w, b.h);
+            octx.restore();
+          }
+
+          const mime = selectExportFormat.value;
+          const quality = parseFloat(selectExportQuality.value) || 0.98;
+          const ext = mime === 'image/png' ? 'png' : 'jpg';
+          const suffix = selectedPreset ? `_${selectedPreset.label.replace(':', '')}` : '';
+          const link = document.createElement('a');
+          link.download = `${state.targetFileName}${suffix}_edited.${ext}`;
+          link.href = outCanvas.toDataURL(mime, quality);
+          link.click();
+          showToast(`Đã xuất ảnh giữ nguyên ${state.targetWidth}×${state.targetHeight}px!`, 'success');
+        };
+
+        if (selectedPreset) {
+          getPresetImageElement(selectedPreset, finishExport);
+        } else {
+          finishExport(null);
+        }
+      });
+
+      // --- Initial Boot ---
+      loadPresetsFromStorage();
+      syncCropControls();
+      syncPasteControls();
+      renderPresetLibrary();
+      renderPresetSelectorStrip();
+    })();
+  </script>
+</body>
+</html>
