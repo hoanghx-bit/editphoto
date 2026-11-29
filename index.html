@@ -91,6 +91,19 @@
       margin-top: -6px;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
     }
+    /* Nút + / − tinh chỉnh từng 1px */
+    .step-group { display: inline-flex; align-items: center; gap: 4px; }
+    .step-btn {
+      width: 22px; height: 22px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 6px; border: 1px solid #21355b; background: #16243f;
+      color: #e2e8f0; font-size: 15px; font-weight: 700; line-height: 1;
+      cursor: pointer; user-select: none; -webkit-user-select: none;
+      touch-action: manipulation; transition: background .12s, border-color .12s;
+    }
+    .step-btn:hover { background: #21355b; border-color: #10b981; }
+    .step-btn:active { background: #10b981; color: #052e1f; }
+    .step-val { min-width: 30px; text-align: center; }
     .canvas-touch {
       touch-action: none;
     }
@@ -812,7 +825,9 @@
         });
       }
 
-      // --- Automatic Green Timemark Box Detection (độ phân giải gốc, thành phần liên thông + chấm điểm) ---
+      // --- Automatic Green Timemark Box Detection ---
+      // Tìm hình chữ nhật xanh đặc (theo các đoạn xanh liên tiếp trên từng hàng, xếp chồng theo chiều dọc),
+      // nên tách được khung khỏi cỏ / biển xanh sát bên và nối được qua chữ trắng, vòng tròn dấu tích.
       let lastDetectFound = false; // true nếu dò thấy khung thật, false nếu phải dùng vị trí dự phòng
 
       function detectGreenTimestampBox(img) {
@@ -829,139 +844,189 @@
           };
         };
 
-        const off = document.createElement('canvas');
-        off.width = W;
-        off.height = H;
-        const octx = off.getContext('2d', { willReadFrequently: true });
-        octx.drawImage(img, 0, 0);
+        const full = document.createElement('canvas');
+        full.width = W;
+        full.height = H;
+        const fctx = full.getContext('2d', { willReadFrequently: true });
+        fctx.drawImage(img, 0, 0);
 
-        // Vùng quét: 65% phía dưới, 70% bên trái
-        const sx0 = 0;
-        const sy0 = Math.floor(H * 0.35);
-        const sw = Math.floor(W * 0.70);
-        const sh = H - sy0;
-        if (sw < 20 || sh < 20) return fallback();
-        const d = octx.getImageData(sx0, sy0, sw, sh).data;
+        // Các lượt dò: nghiêm ngặt ở góc dưới-trái -> nới lỏng màu -> nới lỏng màu + toàn ảnh
+        const STRICT = { minMax: 90, minSat: 0.45, hueLo: 120, hueHi: 165, gRatio: 1.5 };
+        const RELAXED = { minMax: 60, minSat: 0.30, hueLo: 100, hueHi: 175, gRatio: 1.25 };
+        const passes = [
+          { color: STRICT, region: [0, 0.35, 0.70, 1.0] },
+          { color: RELAXED, region: [0, 0.35, 0.70, 1.0] },
+          { color: RELAXED, region: [0, 0, 1, 1] }
+        ];
 
-        // Nhận diện xanh theo sắc độ + độ bão hòa (chịu được nén JPEG, sáng/tối)
-        const isGreen = (r, g, b) => {
-          const max = Math.max(r, g, b), min = Math.min(r, g, b);
-          if (max < 90 || g !== max) return false;
-          const delta = max - min;
-          if (delta / max < 0.45) return false;
-          const hue = 60 * (2 + (b - r) / delta);
-          return hue >= 120 && hue <= 165 && g > r * 1.5;
-        };
+        const median = arr => { const a = arr.slice().sort((p, q) => p - q); return a[a.length >> 1]; };
 
-        const mask = new Uint8Array(sw * sh);
-        for (let i = 0, p = 0; i < mask.length; i++, p += 4) {
-          mask[i] = isGreen(d[p], d[p + 1], d[p + 2]) ? 1 : 0;
-        }
+        for (const pass of passes) {
+          const sx0 = Math.floor(W * pass.region[0]);
+          const sy0 = Math.floor(H * pass.region[1]);
+          const sw = Math.floor(W * pass.region[2]) - sx0;
+          const sh = Math.floor(H * pass.region[3]) - sy0;
+          if (sw < 20 || sh < 20) continue;
+          const d = fctx.getImageData(sx0, sy0, sw, sh).data;
+          const C = pass.color;
 
-        // Lấp các lỗ do chữ trắng / dấu tích cắt ngang khung xanh
-        const closed = new Uint8Array(mask);
-        const gapH = Math.max(4, Math.round(W * 0.03));
-        const gapV = Math.max(3, Math.round(H * 0.012));
-        for (let y = 0; y < sh; y++) {
-          let last = -100000;
-          for (let x = 0; x < sw; x++) {
-            if (mask[y * sw + x]) {
-              if (x - last > 1 && x - last <= gapH) for (let k = last + 1; k < x; k++) closed[y * sw + k] = 1;
-              last = x;
-            }
+          const mask = new Uint8Array(sw * sh);
+          for (let i = 0, p = 0; i < mask.length; i++, p += 4) {
+            const r = d[p], g = d[p + 1], b = d[p + 2];
+            const max = Math.max(r, g, b);
+            if (max < C.minMax || g !== max) continue;
+            const delta = max - Math.min(r, g, b);
+            if (delta / max < C.minSat) continue;
+            const hue = 60 * (2 + (b - r) / delta);
+            if (hue >= C.hueLo && hue <= C.hueHi && g > r * C.gRatio) mask[i] = 1;
           }
-        }
-        for (let x = 0; x < sw; x++) {
-          let last = -100000;
-          for (let y = 0; y < sh; y++) {
-            if (closed[y * sw + x]) {
-              if (y - last > 1 && y - last <= gapV) for (let k = last + 1; k < y; k++) closed[k * sw + x] = 1;
-              last = y;
-            }
-          }
-        }
 
-        // Thành phần liên thông (flood fill dùng stack kiểu typed array)
-        const label = new Int32Array(sw * sh);
-        const stack = new Int32Array(sw * sh);
-        const comps = [];
-        let cur = 0;
-        for (let i = 0; i < closed.length; i++) {
-          if (!closed[i] || label[i]) continue;
-          cur++;
-          let sp = 0, count = 0, x0 = sw, y0 = sh, x1 = 0, y1 = 0;
-          stack[sp++] = i;
-          label[i] = cur;
-          while (sp > 0) {
-            const idx = stack[--sp];
-            const x = idx % sw, y = (idx / sw) | 0;
-            count++;
-            if (x < x0) x0 = x;
-            if (x > x1) x1 = x;
-            if (y < y0) y0 = y;
-            if (y > y1) y1 = y;
-            if (x > 0 && closed[idx - 1] && !label[idx - 1]) { label[idx - 1] = cur; stack[sp++] = idx - 1; }
-            if (x < sw - 1 && closed[idx + 1] && !label[idx + 1]) { label[idx + 1] = cur; stack[sp++] = idx + 1; }
-            if (y > 0 && closed[idx - sw] && !label[idx - sw]) { label[idx - sw] = cur; stack[sp++] = idx - sw; }
-            if (y < sh - 1 && closed[idx + sw] && !label[idx + sw]) { label[idx + sw] = cur; stack[sp++] = idx + sw; }
-          }
-          comps.push({ id: cur, count, x0, y0, x1, y1 });
-        }
+          const minRunW = Math.max(8, Math.round(W * 0.05));
+          const minH = H * 0.025, maxH = H * 0.2, minW = W * 0.05, maxW = W * 0.5;
+          let best = null, bestScore = 0;
 
-        // Chấm điểm: đặc, có chữ trắng bên trong, tỉ lệ ~2.8:1, nằm sát trái
-        let best = null, bestScore = 0;
-        const minW = W * 0.05, minH = H * 0.025;
-        for (const c of comps) {
-          const cw = c.x1 - c.x0 + 1, ch = c.y1 - c.y0 + 1;
-          if (cw < minW || ch < minH || cw > W * 0.5 || ch > H * 0.2) continue;
-          const aspect = cw / ch;
-          if (aspect < 1.2 || aspect > 5.5) continue;
+          const evaluate = (g) => {
+            const rows = g.rows.slice();
+            while (rows.length && rows[rows.length - 1].ext) rows.pop();   // bỏ phần dính thêm vật xanh bên dưới
+            if (rows.length < 3) return;
+            const y0r = rows[0].y, y1r = rows[rows.length - 1].y;
+            if (y1r - y0r + 1 < minH || y1r - y0r + 1 > maxH * 1.3) return;
 
-          let greenRaw = 0, whiteIn = 0;
-          for (let y = c.y0; y <= c.y1; y++) {
-            for (let x = c.x0; x <= c.x1; x++) {
-              const i = y * sw + x;
-              if (label[i] !== c.id) continue;
-              if (mask[i]) greenRaw++;
-              else {
-                const p = i * 4;
-                if (d[p] > 190 && d[p + 1] > 190 && d[p + 2] > 190) whiteIn++;
+            // Bỏ các hàng đầu/cuối ngắn bất thường (nhiễu), lấy cạnh trái/phải theo trung vị
+            const medLen = median(rows.map(r => r.xe - r.xs + 1));
+            let a = 0, z = rows.length - 1;
+            while (a < z && (rows[a].xe - rows[a].xs + 1) < medLen * 0.8) a++;
+            while (z > a && (rows[z].xe - rows[z].xs + 1) < medLen * 0.8) z--;
+            const solid = rows.slice(a, z + 1).filter(r => (r.xe - r.xs + 1) >= medLen * 0.9);
+            if (solid.length < 3) return;
+            // Lấy phân vị 75% của mép trái và 25% của mép phải để không bị vật xanh sát bên kéo lệch ra ngoài
+            const quant = (arr, q) => { const a = arr.slice().sort((p, r) => p - r); return a[Math.min(a.length - 1, Math.max(0, Math.round((a.length - 1) * q)))]; };
+            const x0 = quant(solid.map(r => r.xs), 0.75);
+            const x1 = quant(solid.map(r => r.xe), 0.25);
+            const y0 = rows[a].y, y1 = rows[z].y;
+            const rx0 = x0, rx1 = x1;
+            const cw = rx1 - rx0 + 1, ch = y1 - y0 + 1;
+            if (cw < minW || ch < minH || cw > maxW || ch > maxH) return;
+            const aspect = cw / ch;
+            if (aspect < 1.2 || aspect > 5.5) return;
+
+            let greenRaw = 0, whiteIn = 0;
+            for (let y = y0; y <= y1; y++) {
+              for (let x = rx0; x <= rx1; x++) {
+                const i = y * sw + x;
+                if (mask[i]) greenRaw++;
+                else {
+                  const p = i * 4;
+                  if (d[p] > 190 && d[p + 1] > 190 && d[p + 2] > 190) whiteIn++;
+                }
               }
             }
-          }
-          const area = cw * ch;
-          if ((greenRaw + whiteIn) / area < 0.72 || greenRaw / area < 0.45) continue;
+            const area = cw * ch;
+            const fill = (greenRaw + whiteIn) / area;
+            if (fill < 0.65 || greenRaw / area < 0.40) return;
 
-          const whiteRatio = whiteIn / area;
-          const whiteScore = whiteRatio > 0.02 && whiteRatio < 0.40 ? 1 : 0.35;
-          const aspectScore = 1 - Math.min(1, Math.abs(aspect - 2.8) / 3);
-          const leftScore = 1 - Math.min(1, c.x0 / (W * 0.35));
-          const sizeScore = Math.min(1, area / (W * H * 0.004));
-          const score = ((greenRaw + whiteIn) / area) * 2 + whiteScore * 2 + aspectScore + leftScore * 0.8 + sizeScore * 0.6;
-          if (score > bestScore) { bestScore = score; best = c; }
+            const whiteRatio = whiteIn / area;
+            // Khung Timemark luôn có chữ giờ + dấu tích trắng; mảng xanh trơn (cỏ, biển hiệu) bị loại
+            if (whiteRatio < 0.025 || whiteRatio > 0.50) return;
+            const whiteScore = whiteRatio > 0.06 && whiteRatio < 0.40 ? 1 : 0.6;
+            const aspectScore = 1 - Math.min(1, Math.abs(aspect - 2.8) / 3);
+            const leftScore = 1 - Math.min(1, (sx0 + rx0) / (W * 0.35));
+            const sizeScore = Math.min(1, area / (W * H * 0.004));
+            const score = fill * 2 + whiteScore * 2 + aspectScore + leftScore * 0.8 + sizeScore * 0.6;
+            if (score > bestScore) {
+              bestScore = score;
+              best = { x: sx0 + rx0, y: sy0 + y0, w: cw, h: ch };
+            }
+          };
+
+          // Thử vài mức "nối khe" để vượt qua chữ số và vòng tròn dấu tích nhiều kích cỡ
+          const gaps = [0.02, 0.055, 0.10].map(f => Math.max(4, Math.round(W * f)));
+          const row = new Uint8Array(sw);
+          for (const gap of gaps) {
+            let active = [];
+            for (let y = 0; y < sh; y++) {
+              // Lấp khe ngắn giữa các pixel xanh trên hàng này
+              const base = y * sw;
+              let last = -100000;
+              for (let x = 0; x < sw; x++) {
+                if (mask[base + x]) {
+                  row[x] = 1;
+                  if (x - last > 1 && x - last <= gap) for (let k = last + 1; k < x; k++) row[k] = 1;
+                  last = x;
+                } else row[x] = 0;
+              }
+              // Các đoạn xanh liên tiếp đủ dài
+              const runs = [];
+              let x = 0;
+              while (x < sw) {
+                if (row[x]) {
+                  const xs = x;
+                  while (x < sw && row[x]) x++;
+                  if (x - xs >= minRunW) runs.push({ xs, xe: x - 1 });
+                } else x++;
+              }
+              // Ghép mỗi đoạn vào nhóm có hai mép trái/phải gần giống ở hàng trước
+              const next = [];
+              const matched = new Set();
+              for (const run of runs) {
+                const tol = Math.max(3, Math.round((run.xe - run.xs + 1) * 0.05));
+                let g = null, covering = false;
+                for (const cand of active) {
+                  if (!matched.has(cand) && Math.abs(cand.xs - run.xs) <= tol && Math.abs(cand.xe - run.xe) <= tol) { g = cand; break; }
+                }
+                if (!g) {
+                  // Đoạn xanh phủ trọn nhóm nhưng dài hơn (dính chấm xanh / vật xanh sát bên): vẫn tính, cắt theo mép nhóm
+                  for (const cand of active) {
+                    if (!matched.has(cand) && run.xs <= cand.xs + tol && run.xe >= cand.xe - tol) { g = cand; covering = true; break; }
+                  }
+                }
+                if (g) {
+                  matched.add(g);
+                  if (covering) {
+                    g.rows.push({ y, xs: g.xs, xe: g.xe, ext: true });
+                  } else {
+                    g.rows.push({ y, xs: run.xs, xe: run.xe });
+                    g.xs = run.xs; g.xe = run.xe;
+                  }
+                  g.last = y;
+                  next.push(g);
+                } else {
+                  next.push({ rows: [{ y, xs: run.xs, xe: run.xe }], xs: run.xs, xe: run.xe, last: y });
+                }
+              }
+              for (const g of active) {
+                if (matched.has(g)) continue;
+                if (y - g.last <= 2) next.push(g);   // cho phép hụt tối đa 2 hàng
+                else evaluate(g);
+              }
+              active = next;
+            }
+            active.forEach(evaluate);
+          }
+
+          if (best) {
+            lastDetectFound = true;
+            return {
+              x: Math.max(0, best.x),
+              y: Math.max(0, best.y),
+              w: Math.min(W, best.w),
+              h: Math.min(H, best.h)
+            };
+          }
         }
 
-        if (!best) return fallback();
+        return fallback();
+      }
 
-        // Cắt sạch viền nhiễu: bỏ hàng/cột ngoài cùng có < 55% pixel xanh
-        let { x0, y0, x1, y1 } = best;
-        const rowFrac = y => { let g = 0; for (let x = x0; x <= x1; x++) if (label[y * sw + x] === best.id) g++; return g / (x1 - x0 + 1); };
-        const colFrac = x => { let g = 0; for (let y = y0; y <= y1; y++) if (label[y * sw + x] === best.id) g++; return g / (y1 - y0 + 1); };
-        while (y0 < y1 && rowFrac(y0) < 0.55) y0++;
-        while (y1 > y0 && rowFrac(y1) < 0.55) y1--;
-        while (x0 < x1 && colFrac(x0) < 0.55) x0++;
-        while (x1 > x0 && colFrac(x1) < 0.55) x1--;
-
-        const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
-        if (bw < 8 || bh < 8) return fallback();
-
-        lastDetectFound = true;
-        return {
-          x: Math.max(0, sx0 + x0),
-          y: Math.max(0, sy0 + y0),
-          w: Math.min(W, bw),
-          h: Math.min(H, bh)
-        };
+      // Tính ô dán từ khung xanh đã dò, khớp đúng với cách khung giờ được cắt:
+      // - khung giờ có dấu tích: phủ đúng toàn bộ khung xanh
+      // - khung giờ chỉ chữ: rộng đúng 72% khung xanh (giống buildCutoutCanvas)
+      function buildPasteBoxFromDetected(detected) {
+        const preset = state.presets.find(p => p.id === state.selectedPresetId);
+        if (!preset) return { x: detected.x, y: detected.y, w: detected.w, h: detected.h };
+        const full = preset.includeCheck !== false;
+        const w = full ? detected.w : Math.max(16, Math.round(detected.w * 0.72));
+        return { x: detected.x, y: detected.y, w, h: detected.h };
       }
 
       // Thử đoán nhãn HH:MM từ tên file nếu có dạng 14_22, 16-18, 1618...
@@ -1407,22 +1472,12 @@
           targetEmptyOverlay.classList.add('hidden');
 
           const detected = detectGreenTimestampBox(img);
-          const selectedPreset = state.presets.find(p => p.id === state.selectedPresetId);
-          if (selectedPreset) {
-            const aspect = selectedPreset.width / Math.max(1, selectedPreset.height);
-            state.pasteBox = {
-              x: detected.x,
-              y: detected.y,
-              h: detected.h,
-              w: Math.round(detected.h * aspect)
-            };
-          } else {
-            state.pasteBox = { ...detected };
-          }
+          state.pasteBox = buildPasteBoxFromDetected(detected);
 
           syncPasteControls();
           renderTargetCanvas();
-          showToast(`Đã tải ảnh gốc (${state.targetWidth}×${state.targetHeight}px)`, 'success');
+          if (lastDetectFound) showToast(`Đã tải ảnh gốc (${state.targetWidth}×${state.targetHeight}px) và dò được khung xanh`, 'success');
+          else showToast('Đã tải ảnh gốc nhưng chưa dò được khung xanh. Hãy bấm "Tự dò khung" hoặc kéo chỉnh tay.', 'warn');
         } catch (err) {
           showToast('Không thể mở ảnh cần sửa.', 'error');
         }
@@ -1432,7 +1487,7 @@
       btnDetectTargetBox.addEventListener('click', () => {
         if (!state.targetHasImage) return showToast('Vui lòng tải ảnh cần sửa trước.', 'warn');
         const detected = detectGreenTimestampBox(state.targetImg);
-        state.pasteBox = { ...detected };
+        state.pasteBox = buildPasteBoxFromDetected(detected);
         syncPasteControls();
         renderTargetCanvas();
         if (lastDetectFound) showToast('Đã tự dò vị trí khung xanh trên ảnh!', 'success');
@@ -1971,6 +2026,62 @@
           finishExport(null);
         }
       });
+
+      // --- Nút + / − cho các thanh X, Y, Rộng, Cao (bấm = 1px, giữ = chạy liên tục) ---
+      function addStepButtons(rangeId, valId) {
+        const range = document.getElementById(rangeId);
+        const valEl = document.getElementById(valId);
+        if (!range || !valEl || valEl.parentElement.classList.contains('step-group')) return;
+
+        const group = document.createElement('span');
+        group.className = 'step-group';
+        valEl.parentNode.insertBefore(group, valEl);
+
+        const makeBtn = (text, dir, title) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'step-btn';
+          b.textContent = text;
+          b.title = title;
+          b.setAttribute('aria-label', title);
+
+          let delayTimer = null, repeatTimer = null;
+          const stepOnce = () => {
+            const min = parseFloat(range.min), max = parseFloat(range.max);
+            const next = Math.max(min, Math.min(max, (parseFloat(range.value) || 0) + dir));
+            if (next === parseFloat(range.value)) return;
+            range.value = next;
+            range.dispatchEvent(new Event('input', { bubbles: true }));
+          };
+          const stop = () => { clearTimeout(delayTimer); clearInterval(repeatTimer); delayTimer = repeatTimer = null; };
+
+          b.addEventListener('pointerdown', e => {
+            e.preventDefault();
+            stop();
+            stepOnce();
+            delayTimer = setTimeout(() => { repeatTimer = setInterval(stepOnce, 50); }, 350);
+          });
+          ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, stop));
+          b.addEventListener('contextmenu', e => e.preventDefault());
+          // Hỗ trợ bàn phím (Enter / Space) khi nút đang được focus
+          b.addEventListener('keydown', e => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stepOnce(); }
+          });
+          return b;
+        };
+
+        valEl.classList.add('step-val');
+        group.appendChild(makeBtn('\u2212', -1, 'Giảm 1px'));
+        group.appendChild(valEl);
+        group.appendChild(makeBtn('+', 1, 'Tăng 1px'));
+      }
+
+      [
+        ['cropRangeX', 'cropValX'], ['cropRangeY', 'cropValY'],
+        ['cropRangeW', 'cropValW'], ['cropRangeH', 'cropValH'],
+        ['pasteRangeX', 'pasteValX'], ['pasteRangeY', 'pasteValY'],
+        ['pasteRangeW', 'pasteValW'], ['pasteRangeH', 'pasteValH']
+      ].forEach(([r, v]) => addStepButtons(r, v));
 
       // --- Initial Boot ---
       loadPresetsFromStorage();
