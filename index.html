@@ -473,6 +473,9 @@
             </div>
           </div>
 
+          <!-- Số đo khung xanh dò được trên ảnh gốc -->
+          <div id="detectInfo" class="hidden rounded-xl border px-3 py-2 text-[11px] leading-relaxed"></div>
+
           <!-- Vùng Canvas + Kính lúp 4X -->
           <div class="relative w-full h-[380px] sm:h-[470px] rounded-xl overflow-hidden checker-bg border border-navy-800 flex items-center justify-center">
             <canvas id="targetCanvas" class="canvas-touch max-w-full max-h-full"></canvas>
@@ -560,9 +563,9 @@
               <div>
                 <div class="flex justify-between text-[11px] text-slate-400 mb-1">
                   <span>Làm mềm viền (Feather)</span>
-                  <span id="pasteValFeather" class="font-mono text-slate-200">1.0px</span>
+                  <span id="pasteValFeather" class="font-mono text-slate-200">0.0px</span>
                 </div>
-                <input id="pasteRangeFeather" type="range" min="0" max="5" step="0.2" value="1.0" class="w-full" />
+                <input id="pasteRangeFeather" type="range" min="0" max="5" step="0.2" value="0" class="w-full" />
               </div>
               <div>
                 <div class="flex justify-between text-[11px] text-slate-400 mb-1">
@@ -668,6 +671,7 @@
       const selectedPresetBadge = document.getElementById('selectedPresetBadge');
       const inputTargetImage = document.getElementById('inputTargetImage');
       const btnDetectTargetBox = document.getElementById('btnDetectTargetBox');
+      const detectInfo = document.getElementById('detectInfo');
       const btnCompareHold = document.getElementById('btnCompareHold');
       const btnZoomOut = document.getElementById('btnZoomOut');
       const btnZoomIn = document.getElementById('btnZoomIn');
@@ -722,7 +726,10 @@
         targetHeight: 0,
         targetFileName: 'timemark_edited',
         pasteBox: { x: 16, y: 760, w: 193, h: 66 },
-        pasteFeather: 1.0,
+        targetDetected: null,   // khung xanh dò được trên ảnh gốc { x, y, w, h, radius }
+        pasteAligned: false,    // true khi ô dán đang khớp đúng khung xanh (sau khi bấm "Tự dò khung")
+        pasteDirty: false,      // true nếu người dùng đã tự kéo/chỉnh ô dán
+        pasteFeather: 0,
         pasteOpacity: 100,
         showLoupe: true,
         isComparing: false,
@@ -830,7 +837,7 @@
       // nên tách được khung khỏi cỏ / biển xanh sát bên và nối được qua chữ trắng, vòng tròn dấu tích.
       let lastDetectFound = false; // true nếu dò thấy khung thật, false nếu phải dùng vị trí dự phòng
 
-      function detectGreenTimestampBox(img) {
+      function detectGreenTimestampBoxCoarse(img) {
         const W = img.naturalWidth || img.width;
         const H = img.naturalHeight || img.height;
 
@@ -1018,6 +1025,111 @@
         return fallback();
       }
 
+
+      // --- Tinh chỉnh khung xanh tới từng pixel + đo độ bo góc ---
+      // Bước dò thô chỉ cho vị trí gần đúng (lệch vài px do bo góc, viền mờ, chữ trắng).
+      // Ở đây lấy màu xanh thật của khung, rồi dịch từng cạnh ra/vào cho tới khi đúng mép.
+      function refineGreenBox(img, coarse) {
+        const W = img.naturalWidth || img.width;
+        const H = img.naturalHeight || img.height;
+        const pad = Math.max(12, Math.round(Math.max(coarse.w, coarse.h) * 0.25));
+        const ox = Math.max(0, coarse.x - pad), oy = Math.max(0, coarse.y - pad);
+        const ow = Math.min(W, coarse.x + coarse.w + pad) - ox;
+        const oh = Math.min(H, coarse.y + coarse.h + pad) - oy;
+        if (ow < 10 || oh < 10) return { ...coarse, radius: 10, color: null };
+
+        const cv = document.createElement('canvas');
+        cv.width = ow; cv.height = oh;
+        const cx = cv.getContext('2d', { willReadFrequently: true });
+        cx.drawImage(img, ox, oy, ow, oh, 0, 0, ow, oh);
+        const d = cx.getImageData(0, 0, ow, oh).data;
+
+        // Màu xanh đại diện = trung vị các pixel "rất xanh" nằm trong lõi của khung dò thô
+        const lx0 = coarse.x - ox, ly0 = coarse.y - oy;
+        const inX0 = lx0 + Math.round(coarse.w * 0.1), inX1 = lx0 + Math.round(coarse.w * 0.9);
+        const inY0 = ly0 + Math.round(coarse.h * 0.1), inY1 = ly0 + Math.round(coarse.h * 0.9);
+        const rs = [], gs = [], bs = [];
+        for (let y = inY0; y < inY1; y++) for (let x = inX0; x < inX1; x++) {
+          const p = (y * ow + x) * 4;
+          const r = d[p], g = d[p + 1], b = d[p + 2];
+          if (g > 70 && g > r * 1.25 && g > b * 1.1) { rs.push(r); gs.push(g); bs.push(b); }
+        }
+        if (rs.length < 20) return { ...coarse, radius: 10, color: null };
+        const med = a => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
+        const ref = [med(rs), med(gs), med(bs)];
+        const tol2 = 55 * 55;
+        const isG = (x, y) => {
+          if (x < 0 || y < 0 || x >= ow || y >= oh) return false;
+          const p = (y * ow + x) * 4;
+          const dr = d[p] - ref[0], dg = d[p + 1] - ref[1], db = d[p + 2] - ref[2];
+          return dr * dr + dg * dg + db * db <= tol2;
+        };
+        const isW = (x, y) => {
+          const p = (y * ow + x) * 4;
+          return d[p] > 185 && d[p + 1] > 185 && d[p + 2] > 185;
+        };
+
+        let L = lx0, T = ly0, R = lx0 + coarse.w - 1, B = ly0 + coarse.h - 1;
+        const THR = 0.6;
+        // Tỷ lệ pixel xanh (hoặc trắng là chữ/dấu tích) dọc theo một hàng / cột,
+        // bỏ 15% hai đầu để không bị bo góc làm sai.
+        const rowFrac = (y) => {
+          const w = R - L + 1, a = L + Math.round(w * 0.15), b = R - Math.round(w * 0.15);
+          let n = 0, t = 0;
+          for (let x = a; x <= b; x++) { t++; if (isG(x, y)) n++; }
+          return t ? n / t : 0;
+        };
+        const colFrac = (x) => {
+          const h = B - T + 1, a = T + Math.round(h * 0.15), b = B - Math.round(h * 0.15);
+          let n = 0, t = 0;
+          for (let y = a; y <= b; y++) { t++; if (isG(x, y)) n++; }
+          return t ? n / t : 0;
+        };
+        const maxMove = Math.max(6, Math.round(Math.min(coarse.w, coarse.h) * 0.2));
+        for (let iter = 0; iter < 2; iter++) {
+          // Mở rộng ra ngoài khi hàng/cột ngay ngoài vẫn là xanh
+          for (let k = 0; k < maxMove && T > 0 && rowFrac(T - 1) >= THR; k++) T--;
+          for (let k = 0; k < maxMove && B < oh - 1 && rowFrac(B + 1) >= THR; k++) B++;
+          for (let k = 0; k < maxMove && L > 0 && colFrac(L - 1) >= THR; k++) L--;
+          for (let k = 0; k < maxMove && R < ow - 1 && colFrac(R + 1) >= THR; k++) R++;
+          // Thu vào khi hàng/cột ngoài cùng chưa phải xanh
+          for (let k = 0; k < maxMove && B - T > 8 && rowFrac(T) < THR; k++) T++;
+          for (let k = 0; k < maxMove && B - T > 8 && rowFrac(B) < THR; k++) B--;
+          for (let k = 0; k < maxMove && R - L > 8 && colFrac(L) < THR; k++) L++;
+          for (let k = 0; k < maxMove && R - L > 8 && colFrac(R) < THR; k++) R--;
+        }
+
+        // Đo bán kính bo góc: đi chéo từ mỗi góc vào trong tới pixel xanh đầu tiên.
+        // Với góc bo bán kính r, điểm chéo đầu tiên nằm trong khung ở khoảng 0.293·r.
+        const bw = R - L + 1, bh = B - T + 1;
+        const corners = [[L, T, 1, 1], [R, T, -1, 1], [L, B, 1, -1], [R, B, -1, -1]];
+        const rads = [];
+        for (const [cx0, cy0, sx, sy] of corners) {
+          let t = 0;
+          const lim = Math.floor(Math.min(bw, bh) / 2);
+          while (t < lim && !isG(cx0 + sx * t, cy0 + sy * t)) t++;
+          rads.push(t / 0.293);
+        }
+        rads.sort((p, q) => p - q);
+        let radius = Math.round((rads[1] + rads[2]) / 2);          // trung vị 4 góc
+        radius = Math.max(0, Math.min(radius, Math.floor(Math.min(bw, bh) / 2)));
+
+        return { x: ox + L, y: oy + T, w: bw, h: bh, radius, color: ref };
+      }
+
+      function detectGreenTimestampBox(img) {
+        const coarse = detectGreenTimestampBoxCoarse(img);
+        if (!lastDetectFound) return { ...coarse, radius: null, color: null };
+        try {
+          const found = lastDetectFound;
+          const refined = refineGreenBox(img, coarse);
+          lastDetectFound = found;
+          return refined;
+        } catch (err) {
+          return { ...coarse, radius: null, color: null };
+        }
+      }
+
       // Tính ô dán từ khung xanh đã dò, khớp đúng với cách khung giờ được cắt:
       // - khung giờ có dấu tích: phủ đúng toàn bộ khung xanh
       // - khung giờ chỉ chữ: rộng đúng 72% khung xanh (giống buildCutoutCanvas)
@@ -1184,6 +1296,7 @@
         state.activeSampleIndex = idx;
         const item = state.sampleQueue[idx];
         state.cropRect = { ...item.rect };
+        if (item.radius != null) state.cropRadius = item.radius;
         if (item.suggestedLabel) {
           state.presetLabel = item.suggestedLabel;
           inputPresetLabel.value = state.presetLabel;
@@ -1236,7 +1349,9 @@
         for (const file of files) {
           try {
             const img = await loadImageFromFile(file);
-            const rect = detectGreenTimestampBox(img);
+            const det = detectGreenTimestampBox(img);
+            const rect = { x: det.x, y: det.y, w: det.w, h: det.h };
+            const radius = (det.radius != null) ? det.radius : 10;
             const suggestedLabel = guessLabelFromFilename(file.name);
 
             // Tạo ảnh thu nhỏ nhanh cho hàng đợi
@@ -1253,6 +1368,7 @@
               width: img.naturalWidth,
               height: img.naturalHeight,
               rect,
+              radius,
               suggestedLabel,
               thumbUrl: tCanvas.toDataURL('image/jpeg', 0.7)
             });
@@ -1282,7 +1398,8 @@
         const labelRaw = (customItem ? customItem.suggestedLabel : inputPresetLabel.value).trim();
         const label = labelRaw || `Giờ ${state.presets.length + 1}`;
 
-        const cutout = buildCutoutCanvas(active.img, rect, state.cropRadius, state.includeCheck);
+        const radiusUsed = (customItem && customItem.radius != null) ? customItem.radius : state.cropRadius;
+        const cutout = buildCutoutCanvas(active.img, rect, radiusUsed, state.includeCheck);
         const dataUrl = cutout.toDataURL('image/png');
 
         // Nếu đã có preset cùng nhãn giờ thì cập nhật đè hoặc thêm mới nếu khác
@@ -1293,7 +1410,7 @@
           dataUrl,
           width: cutout.width,
           height: cutout.height,
-          radius: state.cropRadius,
+          radius: radiusUsed,
           includeCheck: state.includeCheck,
           updatedAt: Date.now()
         };
@@ -1444,10 +1561,15 @@
         const preset = state.presets.find(p => p.id === presetId);
         renderPresetLibrary();
         renderPresetSelectorStrip();
+        renderDetectInfo();
 
         if (!preset) return;
 
-        if (state.targetHasImage && state.pasteBox.w > 0 && state.pasteBox.h > 0) {
+        if (state.targetHasImage && state.targetDetected && state.pasteAligned && !state.pasteDirty) {
+          // Có khung xanh dò được và người dùng chưa chỉnh tay: dán khít đúng khung xanh
+          state.pasteBox = buildPasteBoxFromDetected(state.targetDetected);
+          syncPasteControls();
+        } else if (state.targetHasImage && state.pasteBox.w > 0 && state.pasteBox.h > 0) {
           // Giữ vị trí X, Y và chiều cao hiện tại, căn chiều rộng theo tỷ lệ gốc của miếng cắt
           const aspect = preset.width / Math.max(1, preset.height);
           const curH = state.pasteBox.h;
@@ -1471,13 +1593,23 @@
           state.targetFileName = file.name.replace(/\.[^.]+$/, '');
           targetEmptyOverlay.classList.add('hidden');
 
+          // Chỉ ĐO khung xanh để hiển thị số đo. Ô dán không tự đổi: người dùng bấm "Tự dò khung" hoặc kéo tay.
           const detected = detectGreenTimestampBox(img);
-          state.pasteBox = buildPasteBoxFromDetected(detected);
+          state.targetDetected = lastDetectFound ? detected : null;
+          state.pasteAligned = false;
+          state.pasteDirty = false;
+          state.pasteBox = {
+            x: Math.round(state.targetWidth * 0.026),
+            y: Math.round(state.targetHeight * 0.735),
+            w: Math.round(state.targetWidth * 0.251),
+            h: Math.round(state.targetHeight * 0.072)
+          };
 
           syncPasteControls();
+          renderDetectInfo();
           renderTargetCanvas();
-          if (lastDetectFound) showToast(`Đã tải ảnh gốc (${state.targetWidth}×${state.targetHeight}px) và dò được khung xanh`, 'success');
-          else showToast('Đã tải ảnh gốc nhưng chưa dò được khung xanh. Hãy bấm "Tự dò khung" hoặc kéo chỉnh tay.', 'warn');
+          if (lastDetectFound) showToast(`Đã tải ảnh gốc (${state.targetWidth}×${state.targetHeight}px). Đã đo được khung xanh ${detected.w}×${detected.h}px.`, 'success');
+          else showToast('Đã tải ảnh gốc nhưng chưa đo được khung xanh. Hãy kéo chỉnh ô dán bằng tay.', 'warn');
         } catch (err) {
           showToast('Không thể mở ảnh cần sửa.', 'error');
         }
@@ -1487,17 +1619,42 @@
       btnDetectTargetBox.addEventListener('click', () => {
         if (!state.targetHasImage) return showToast('Vui lòng tải ảnh cần sửa trước.', 'warn');
         const detected = detectGreenTimestampBox(state.targetImg);
+        state.targetDetected = lastDetectFound ? detected : null;
+        state.pasteDirty = false;
+        state.pasteAligned = !!lastDetectFound;
         state.pasteBox = buildPasteBoxFromDetected(detected);
         syncPasteControls();
+        renderDetectInfo();
         renderTargetCanvas();
         if (lastDetectFound) showToast('Đã tự dò vị trí khung xanh trên ảnh!', 'success');
         else showToast('Không tìm thấy khung xanh, đang dùng vị trí ước lượng. Hãy kéo chỉnh tay.', 'warn');
       });
 
+      // Hiển thị kết quả đo khung xanh trên ảnh gốc (chỉ đo, không đổi ô dán)
+      function renderDetectInfo() {
+        if (!state.targetHasImage) { detectInfo.classList.add('hidden'); return; }
+        detectInfo.classList.remove('hidden');
+        const d = state.targetDetected;
+        if (!d) {
+          detectInfo.className = 'rounded-xl border px-3 py-2 text-[11px] leading-relaxed border-amber-500/40 bg-amber-500/10 text-amber-200';
+          detectInfo.textContent = 'Không đo được khung xanh trên ảnh này. Hãy kéo ô dán bằng tay cho khớp.';
+          return;
+        }
+        const preset = state.presets.find(p => p.id === state.selectedPresetId);
+        const textOnly = preset && preset.includeCheck === false;
+        let msg = `Khung xanh đo được: ${d.w} × ${d.h} px, tại (${d.x}, ${d.y})`;
+        if (d.radius != null) msg += `, bo góc ≈ ${d.radius} px`;
+        if (textOnly) msg += ` · ô dán chỉ chữ: ${Math.max(16, Math.round(d.w * 0.72))} × ${d.h} px (72% chiều rộng)`;
+        msg += '. Bấm "Tự dò khung" để ô dán khớp theo số đo này.';
+        detectInfo.className = 'rounded-xl border px-3 py-2 text-[11px] leading-relaxed border-emerald-500/40 bg-emerald-500/10 text-emerald-200';
+        detectInfo.textContent = msg;
+      }
+
       btnMatchAspectRatio.addEventListener('click', () => {
         const preset = state.presets.find(p => p.id === state.selectedPresetId);
         if (!preset) return showToast('Hãy chọn một khung giờ đã lưu trước.', 'warn');
         const aspect = preset.width / Math.max(1, preset.height);
+        state.pasteDirty = true; state.pasteAligned = false;
         state.pasteBox.w = Math.max(25, Math.round(state.pasteBox.h * aspect));
         syncPasteControls();
         renderTargetCanvas();
@@ -1550,6 +1707,119 @@
         img.src = preset.dataUrl;
       }
 
+
+      // --- Dán khung giờ kiểu "vector + nội dung" ---
+      // Khung xanh được VẼ LẠI bằng hình chữ nhật bo góc, đúng màu/vị trí/bán kính đo từ ảnh gốc
+      // nên viền luôn sắc nét. Chỉ chữ giờ + dấu tích trắng được lấy từ miếng cắt (tách khỏi nền xanh).
+      const presetLayerCache = new Map();
+
+      function pathRoundedCorners(ctx, x, y, w, h, r) { // r = [tl, tr, br, bl]
+        const [tl, tr, br, bl] = r;
+        ctx.beginPath();
+        ctx.moveTo(x + tl, y);
+        ctx.lineTo(x + w - tr, y);
+        if (tr) ctx.arc(x + w - tr, y + tr, tr, -Math.PI / 2, 0); else ctx.lineTo(x + w, y);
+        ctx.lineTo(x + w, y + h - br);
+        if (br) ctx.arc(x + w - br, y + h - br, br, 0, Math.PI / 2); else ctx.lineTo(x + w, y + h);
+        ctx.lineTo(x + bl, y + h);
+        if (bl) ctx.arc(x + bl, y + h - bl, bl, Math.PI / 2, Math.PI); else ctx.lineTo(x, y + h);
+        ctx.lineTo(x, y + tl);
+        if (tl) ctx.arc(x + tl, y + tl, tl, Math.PI, Math.PI * 1.5); else ctx.lineTo(x, y);
+        ctx.closePath();
+      }
+
+      // Tách miếng cắt thành: màu xanh nền + lớp chữ/dấu tích trắng có độ trong suốt
+      function getPresetLayers(preset, pImg) {
+        const hit = presetLayerCache.get(preset.id);
+        if (hit && hit.src === preset.dataUrl) return hit.layers;
+
+        const w = pImg.naturalWidth || pImg.width, h = pImg.naturalHeight || pImg.height;
+        let layers = { color: null, fg: null };
+        try {
+          const cv = document.createElement('canvas');
+          cv.width = w; cv.height = h;
+          const cx = cv.getContext('2d', { willReadFrequently: true });
+          cx.drawImage(pImg, 0, 0);
+          const id = cx.getImageData(0, 0, w, h);
+          const d = id.data;
+
+          const rs = [], gs = [], bs = [];
+          for (let p = 0; p < d.length; p += 4) {
+            if (d[p + 3] < 250) continue;
+            const r = d[p], g = d[p + 1], b = d[p + 2];
+            if (g > 70 && g > r * 1.25 && g > b * 1.1) { rs.push(r); gs.push(g); bs.push(b); }
+          }
+          if (rs.length >= 20) {
+            const med = a => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
+            const G = [med(rs), med(gs), med(bs)];
+
+            // Vùng "bên trong" khung (cách mép 2px, tránh góc bo) - ngoài vùng này alpha = 0
+            const m = 2;
+            const rad = Math.max(0, Math.min(preset.radius || 0, w / 2, h / 2) - m);
+            const hw = w / 2 - m, hh = h / 2 - m;
+            const dr = Math.max(255 - G[0], 1), db = Math.max(255 - G[2], 1);
+            for (let y = 0; y < h; y++) {
+              for (let x = 0; x < w; x++) {
+                const p = (y * w + x) * 4;
+                const dx = Math.max(Math.abs(x + 0.5 - w / 2) - (hw - rad), 0);
+                const dy = Math.max(Math.abs(y + 0.5 - h / 2) - (hh - rad), 0);
+                let a = 0;
+                if (Math.hypot(dx, dy) <= rad + 0.001 && d[p + 3] >= 200) {
+                  const ar = (d[p] - G[0]) / dr;
+                  const ab = (d[p + 2] - G[2]) / db;
+                  a = (ar + ab) / 2;
+                  a = a < 0.05 ? 0 : (a > 0.95 ? 1 : a);
+                }
+                d[p] = 255; d[p + 1] = 255; d[p + 2] = 255;
+                d[p + 3] = Math.round(a * 255);
+              }
+            }
+            cx.putImageData(id, 0, 0);
+            layers = { color: G, fg: cv };
+          }
+        } catch (err) { /* dùng cách dán cũ */ }
+
+        presetLayerCache.set(preset.id, { src: preset.dataUrl, layers });
+        return layers;
+      }
+
+      // Vẽ khung giờ vào ctx tại ô b. Dùng chung cho xem trước và xuất ảnh.
+      function paintPreset(ctx, preset, pImg, b) {
+        const layers = getPresetLayers(preset, pImg);
+        const x = Math.round(b.x), y = Math.round(b.y);
+        const w = Math.max(1, Math.round(b.w)), h = Math.max(1, Math.round(b.h));
+
+        ctx.save();
+        ctx.globalAlpha = state.pasteOpacity / 100;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+
+        if (layers.fg) {
+          const det = state.targetDetected;
+          const rgb = (det && det.color) ? det.color : layers.color;   // ưu tiên màu xanh thật của ảnh gốc
+          let r = (det && det.radius != null) ? det.radius : (preset.radius || 0) * (h / Math.max(1, preset.height));
+          r = Math.max(0, Math.min(r, w / 2, h / 2));
+          const full = preset.includeCheck !== false;
+
+          ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+          pathRoundedCorners(ctx, x, y, w, h, full ? [r, r, r, r] : [r, 0, 0, r]);
+          ctx.fill();
+
+          if (state.pasteFeather > 0) ctx.filter = `blur(${state.pasteFeather}px)`;
+          ctx.drawImage(layers.fg, x, y, w, h);
+          ctx.filter = 'none';
+        } else {
+          // Dự phòng (miếng cắt không có nền xanh nhận ra được): dán nguyên miếng như cũ
+          if (state.pasteFeather > 0) {
+            ctx.filter = `blur(${state.pasteFeather}px)`;
+            ctx.drawImage(pImg, x, y, w, h);
+            ctx.filter = 'none';
+          }
+          ctx.drawImage(pImg, x, y, w, h);
+        }
+        ctx.restore();
+      }
+
       function renderTargetCanvas(forExport = false) {
         const ctx = targetCanvas.getContext('2d');
         if (!state.targetHasImage) {
@@ -1567,15 +1837,7 @@
         if (!state.isComparing && selectedPreset) {
           getPresetImageElement(selectedPreset, (pImg) => {
             const b = state.pasteBox;
-            ctx.save();
-            ctx.globalAlpha = state.pasteOpacity / 100;
-            if (state.pasteFeather > 0) {
-              ctx.filter = `blur(${state.pasteFeather}px)`;
-              ctx.drawImage(pImg, b.x, b.y, b.w, b.h);
-              ctx.filter = 'none';
-            }
-            ctx.drawImage(pImg, b.x, b.y, b.w, b.h);
-            ctx.restore();
+            paintPreset(ctx, selectedPreset, pImg, b);
 
             if (!forExport) {
               drawPasteOverlayHandles(ctx, b);
@@ -1736,6 +1998,7 @@
           const dy = pt.y - state.pasteDrag.startPt.y;
           const sb = state.pasteDrag.startBox;
 
+          state.pasteDirty = true; state.pasteAligned = false;
           if (state.pasteDrag.mode === 'move') {
             state.pasteBox.x = Math.max(0, Math.min(state.targetWidth - sb.w, Math.round(sb.x + dx)));
             state.pasteBox.y = Math.max(0, Math.min(state.targetHeight - sb.h, Math.round(sb.y + dy)));
@@ -1826,6 +2089,7 @@
       // --- 1px Nudge Arrows & Keyboard Arrows ---
       function nudgeBox(dx, dy) {
         if (!state.targetHasImage) return;
+        state.pasteDirty = true; state.pasteAligned = false;
         state.pasteBox.x = Math.max(0, Math.min(state.targetWidth - state.pasteBox.w, state.pasteBox.x + dx));
         state.pasteBox.y = Math.max(0, Math.min(state.targetHeight - state.pasteBox.h, state.pasteBox.y + dy));
         syncPasteControls();
@@ -1860,7 +2124,10 @@
       btnAutoDetectSample.addEventListener('click', () => {
         const active = state.sampleQueue[state.activeSampleIndex];
         if (!active) return showToast('Vui lòng chọn ảnh mẫu trước.', 'warn');
-        state.cropRect = detectGreenTimestampBox(active.img);
+        const det = detectGreenTimestampBox(active.img);
+        state.cropRect = { x: det.x, y: det.y, w: det.w, h: det.h };
+        if (lastDetectFound && det.radius != null) { state.cropRadius = det.radius; active.radius = det.radius; }
+        active.rect = { ...state.cropRect };
         syncCropControls();
         renderCropCanvas();
         renderCropPreview();
@@ -1905,10 +2172,10 @@
         }
       });
 
-      pasteRangeX.addEventListener('input', () => { state.pasteBox.x = +pasteRangeX.value; syncPasteControls(); renderTargetCanvas(); });
-      pasteRangeY.addEventListener('input', () => { state.pasteBox.y = +pasteRangeY.value; syncPasteControls(); renderTargetCanvas(); });
-      pasteRangeW.addEventListener('input', () => { state.pasteBox.w = +pasteRangeW.value; syncPasteControls(); renderTargetCanvas(); });
-      pasteRangeH.addEventListener('input', () => { state.pasteBox.h = +pasteRangeH.value; syncPasteControls(); renderTargetCanvas(); });
+      pasteRangeX.addEventListener('input', () => { state.pasteDirty = true; state.pasteAligned = false; state.pasteBox.x = +pasteRangeX.value; syncPasteControls(); renderTargetCanvas(); });
+      pasteRangeY.addEventListener('input', () => { state.pasteDirty = true; state.pasteAligned = false; state.pasteBox.y = +pasteRangeY.value; syncPasteControls(); renderTargetCanvas(); });
+      pasteRangeW.addEventListener('input', () => { state.pasteDirty = true; state.pasteAligned = false; state.pasteBox.w = +pasteRangeW.value; syncPasteControls(); renderTargetCanvas(); });
+      pasteRangeH.addEventListener('input', () => { state.pasteDirty = true; state.pasteAligned = false; state.pasteBox.h = +pasteRangeH.value; syncPasteControls(); renderTargetCanvas(); });
       pasteRangeFeather.addEventListener('input', () => { state.pasteFeather = +pasteRangeFeather.value; syncPasteControls(); renderTargetCanvas(); });
       pasteRangeOpacity.addEventListener('input', () => { state.pasteOpacity = +pasteRangeOpacity.value; syncPasteControls(); renderTargetCanvas(); });
       chkShowLoupe.addEventListener('change', () => { state.showLoupe = chkShowLoupe.checked; });
@@ -1997,16 +2264,7 @@
         const selectedPreset = state.presets.find(p => p.id === state.selectedPresetId);
         const finishExport = (pImg) => {
           if (pImg) {
-            const b = state.pasteBox;
-            octx.save();
-            octx.globalAlpha = state.pasteOpacity / 100;
-            if (state.pasteFeather > 0) {
-              octx.filter = `blur(${state.pasteFeather}px)`;
-              octx.drawImage(pImg, b.x, b.y, b.w, b.h);
-              octx.filter = 'none';
-            }
-            octx.drawImage(pImg, b.x, b.y, b.w, b.h);
-            octx.restore();
+            paintPreset(octx, selectedPreset, pImg, state.pasteBox);
           }
 
           const mime = selectExportFormat.value;
